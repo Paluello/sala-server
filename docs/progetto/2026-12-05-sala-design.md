@@ -58,7 +58,7 @@ Progetto separato da Jade: nome, repo e marketing diversi. Open source. Reposito
 - Scheda film: sfondo sfumato, locandina, titolo, "Aggiungi a Jellyfin" e "Cambia copia", trama e la copia che scarica (qualità, audio, sottotitoli, peso, tempo).
 - I miei film: Ti serve una scelta, In arrivo, Pronti in Jellyfin (elenco come le tracce di Jade).
 - Scegli una copia: finestra con le copie, cosa va e cosa no, nome tecnico piccolo, "Usa questa".
-- Si parla di film, mai di torrent o siti: le parole tecniche restano nelle Impostazioni.
+- Si parla di film e di persone che li condividono (com'è davvero BitTorrent), mai di torrent, siti o "nostri server": "Cerca chi lo condivide", "Lo ricevi da 38 persone", "Condivisa da 412 persone", "Mentre la ricevi, Sala la condivide a sua volta". Le parole tecniche restano nelle Impostazioni (scelta di Mattia, 5 dic).
 
 ## Simili già esistenti
 - Reiverr (AGPL): tutto in uno con torrent incorporato, ma pensato per la TV e con un suo lettore. Sala invece è per il telefono e lascia la visione a Jellyfin.

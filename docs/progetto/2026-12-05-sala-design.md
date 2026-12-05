@@ -52,11 +52,12 @@ Progetto separato da Jade: nome, repo e marketing diversi. Open source. Reposito
 - **Primo avvio:** configurazione minima da file .env (indirizzo Jellyfin, cartelle), il resto dalla pagina Impostazioni.
 
 ## Interfaccia (bozze: https://claude.ai/artifact/3UaCFtsGjxpyi9hehZm5Fm)
-- Web, telefono prima, poi computer. Semplicissima: in cima uno "schermo" cinemascope con la domanda "Cosa guardiamo stasera?" e la ricerca; sotto file di locandine stile catalogo (di tendenza, usciti da poco, generi), da TMDB.
-- Scheda film: locandina, trama, la copia migliore trovata spiegata in parole (qualità, audio, sottotitoli, peso), un solo pulsante grande "Aggiungi a Jellyfin", link "Cambia copia".
-- "I miei film": Ti serve una scelta, In arrivo (con avanzamento e tempo stimato), Pronti in Jellyfin (link "Guarda").
-- "Scegli una copia": per ogni copia cosa va e cosa no, nome tecnico piccolo, "Usa questa".
-- Colori: indaco #1A1630, #2A2347, testo #EEEAF7/#A59FC2, azione #8EE3D3, avviso #F2C46D. Font Big Shoulders Display + Atkinson Hyperlegible (OFL). Solo tema scuro.
+- Pensata per iPad e computer (non telefono prima), pulita come l'app Jade: sfondo nero, font di sistema (SF su Apple, Inter altrove), riquadri grigi arrotondati #1C1C1E, titoli grandi in grassetto. Colore d'azione azzurro #6CB4FF (diverso dal giallo di Jade), pulsanti "tinti" come in Jade.
+- Barra laterale: Sala, ricerca, Scopri, I miei film, Impostazioni; in fondo il film in arrivo con l'avanzamento (come il mini player di Jade).
+- Scopri: grande riquadro del film più cercato con "Aggiungi a Jellyfin", poi file di locandine (da TMDB).
+- Scheda film: sfondo sfumato, locandina, titolo, "Aggiungi a Jellyfin" e "Cambia copia", trama e la copia che scarica (qualità, audio, sottotitoli, peso, tempo).
+- I miei film: Ti serve una scelta, In arrivo, Pronti in Jellyfin (elenco come le tracce di Jade).
+- Scegli una copia: finestra con le copie, cosa va e cosa no, nome tecnico piccolo, "Usa questa".
 - Si parla di film, mai di torrent o siti: le parole tecniche restano nelle Impostazioni.
 
 ## Simili già esistenti

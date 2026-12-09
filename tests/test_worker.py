@@ -1,0 +1,243 @@
+from pathlib import Path
+
+from sala_server.clients.jellyfin import LibraryMovie
+from tests.conftest import copy
+
+GB = 1024**3
+FILM = [("Matrix.1999.ITA.1080p/Matrix.1999.ITA.1080p.mkv", 8 * GB), ("Matrix.1999.ITA.1080p/Matrix.ita.srt", 100)]
+FOLDER = "Matrix (1999) [tmdbid-603]"
+
+
+async def start(ctx, *copies, **prefs):
+    headers = await ctx.login()
+    await ctx.setup(headers, **prefs)
+    ctx.torznab.copies = list(copies) or [copy("Matrix.1999.ITA.1080p.BluRay.x264-A")]
+    r = await ctx.client.post("/api/v1/requests", json={"tmdbId": 603}, headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["created"] is True
+    return headers, r.json()["request"]["id"]
+
+
+async def test_from_request_to_jellyfin(ctx):
+    headers, rid = await start(ctx)
+    await ctx.tick()
+    req = await ctx.get(rid, headers)
+    assert req["state"] == "downloading"
+    assert req["copies"][0]["chosen"] is True
+    assert "Audio in italiano" in req["copies"][0]["reasons"]
+
+    await ctx.tick()  # added to the engine
+    infohash = ctx.engine.only()
+    assert ctx.engine.paths[infohash] == ctx.settings.downloads_dir / f"r{rid}"
+    ctx.engine.metadata(infohash, FILM, peers=38)
+    ctx.engine.progress(infohash, 0.4)
+    await ctx.tick()
+    req = await ctx.get(rid, headers)
+    assert req["progress"] == 0.4
+    assert req["message"] == "Lo ricevi da 38 persone"
+    assert req["group"] == "coming"
+
+    ctx.engine.finish(infohash)
+    await ctx.tick(3)  # importing, refreshing, ready
+    req = await ctx.get(rid, headers)
+    assert req["state"] == "ready", req
+    assert req["group"] == "ready"
+    assert req["sharing"] is True
+    target = ctx.settings.movies_dir / FOLDER / f"{FOLDER}.mkv"
+    assert target.samefile(ctx.settings.downloads_dir / f"r{rid}" / FILM[0][0])
+    assert (ctx.settings.movies_dir / FOLDER / f"{FOLDER}.it.srt").exists()
+    assert ctx.jellyfin.refresh_calls == 1
+
+    # Shares until the hours chosen, then the download goes and the film in the library stays.
+    ctx.clock.advance(hours=73)
+    await ctx.tick()
+    req = await ctx.get(rid, headers)
+    assert req["sharing"] is False
+    assert ctx.engine.removed == [(infohash, True)]
+    assert not (ctx.settings.downloads_dir / f"r{rid}").exists()
+    assert target.read_bytes() == b"x" * 16
+
+
+async def test_share_stops_at_ratio(ctx):
+    headers, rid = await start(ctx)
+    await ctx.tick(2)
+    infohash = ctx.engine.only()
+    ctx.engine.metadata(infohash, FILM)
+    ctx.engine.finish(infohash)
+    await ctx.tick(3)
+    status = ctx.engine.torrents[infohash]
+    status.uploaded_bytes = status.total_bytes  # ratio 1.0
+    await ctx.tick()
+    assert (await ctx.get(rid, headers))["sharing"] is False
+
+
+async def test_one_request_per_film(ctx):
+    headers, rid = await start(ctx)
+    again = await ctx.client.post("/api/v1/requests", json={"tmdbId": 603}, headers=await ctx.login("anna", "pw"))
+    assert again.json()["created"] is False
+    assert again.json()["request"]["id"] == rid
+    anna = await ctx.login("anna", "pw")
+    assert (await ctx.client.get(f"/api/v1/requests/{rid}", headers=anna)).status_code == 404
+    assert len((await ctx.client.get("/api/v1/requests", headers=headers)).json()["requests"]) == 1
+
+
+async def test_needs_a_choice_then_pick(ctx):
+    headers, rid = await start(ctx, copy("Matrix.1999.ITA.2160p.BluRay.REMUX", gb=70), copy("Matrix.1999.GERMAN.1080p"))
+    await ctx.tick()
+    req = await ctx.get(rid, headers)
+    assert req["state"] == "needs_pick"
+    assert req["group"] == "choose"
+    remux = req["copies"][0]
+    assert "Pesa 70 GB, oltre il limite di 25 GB" in remux["problems"]
+    picked = await ctx.client.post(f"/api/v1/requests/{rid}/pick", json={"copyId": remux["id"]}, headers=headers)
+    assert picked.status_code == 200, picked.text
+    assert picked.json()["state"] == "downloading"
+    await ctx.tick()
+    assert ctx.engine.added == [f"magnet:?xt=urn:btih:{ctx.engine.only()}"]
+
+
+async def test_bad_copy_moves_to_the_next(ctx):
+    first = copy("Matrix.1999.ITA.1080p.BluRay.x264-A", seeders=500)
+    second = copy("Matrix.1999.ITA.1080p.WEB-DL.x264-B", seeders=40)
+    headers, rid = await start(ctx, first, second)
+    await ctx.tick(2)
+    ctx.engine.metadata(first.infohash, [("Matrix.1999.ITA.1080p.exe", 900 * 1024**2)])
+    await ctx.tick()
+    req = await ctx.get(rid, headers)
+    failed = next(c for c in req["copies"] if c["title"] == first.title)
+    assert failed["status"] == "failed"
+    assert failed["failure"] == "Contiene programmi invece di un film"
+    assert req["message"].endswith("provo un'altra copia")
+    assert (first.infohash, True) in ctx.engine.removed
+    await ctx.tick()
+    assert ctx.engine.only() == second.infohash
+
+
+async def test_last_copy_failing_fails_the_request(ctx):
+    headers, rid = await start(ctx)
+    ctx.engine.bad_links.add(ctx.torznab.copies[0].link)
+    await ctx.tick(2)
+    req = await ctx.get(rid, headers)
+    assert req["state"] == "failed"
+    assert req["message"] == "Il file della copia non è valido. Non restano altre copie"
+    retried = await ctx.client.post(f"/api/v1/requests/{rid}/retry", headers=headers)
+    assert retried.json()["state"] == "queued"
+
+
+async def test_stalled_download_tries_another_copy(ctx):
+    a, b = copy("Matrix.1999.ITA.1080p.BluRay-A", seeders=90), copy("Matrix.1999.ITA.1080p.BluRay-B", seeders=10)
+    headers, rid = await start(ctx, a, b)
+    await ctx.tick(2)
+    ctx.engine.metadata(a.infohash, FILM, peers=0)
+    ctx.clock.advance(hours=7)
+    await ctx.tick()
+    req = await ctx.get(rid, headers)
+    assert req["message"] == "Ferma da 6 ore: provo un'altra copia"
+
+
+async def test_download_slots(ctx):
+    headers = await ctx.login()
+    await ctx.setup(headers, maxActiveDownloads=1)
+    ctx.torznab.copies = [copy("Matrix.1999.ITA.1080p.BluRay-A")]
+    first = (await ctx.client.post("/api/v1/requests", json={"tmdbId": 603}, headers=headers)).json()["request"]["id"]
+    await ctx.tick(2)
+    # A second film: same fake catalog, so make the first look finished to free the tmdb id.
+    from sqlalchemy import update
+
+    from sala_server.models import Request
+
+    async with ctx.app.state.services.sessions() as session:
+        await session.execute(update(Request).where(Request.id == first).values(tmdb_id=1))
+        await session.commit()
+    second = (await ctx.client.post("/api/v1/requests", json={"tmdbId": 603}, headers=headers)).json()["request"]["id"]
+    ctx.torznab.copies = [copy("Matrix.1999.ITA.1080p.WEB-DL-B")]
+    await ctx.tick(2)
+    assert (await ctx.get(second, headers))["message"] == "In coda: altri film stanno arrivando"
+    assert len(ctx.engine.torrents) == 1
+
+
+async def test_cancel(ctx):
+    headers, rid = await start(ctx)
+    await ctx.tick(2)
+    infohash = ctx.engine.only()
+    r = await ctx.client.post(f"/api/v1/requests/{rid}/cancel", headers=headers)
+    assert r.json()["state"] == "cancelled"
+    assert ctx.engine.removed == [(infohash, True)]
+    assert (await ctx.client.post(f"/api/v1/requests/{rid}/cancel", headers=headers)).status_code == 409
+
+
+async def test_already_in_library_and_better_copy(ctx, tmp_path: Path):
+    headers = await ctx.login()
+    await ctx.setup(headers)
+    old = ctx.settings.movies_dir / "Matrix (1999)" / "Matrix.avi"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"old")
+    ctx.settings.jellyfin_movies_path = "/media/film"
+    ctx.jellyfin.library.append(
+        LibraryMovie("jf-1", "Matrix", 1999, "603", None, "/media/film/Matrix (1999)/Matrix.avi")
+    )
+    r = await ctx.client.post("/api/v1/requests", json={"tmdbId": 603}, headers=headers)
+    assert r.status_code == 409
+    assert r.json()["error"]["code"] == "already_in_library"
+
+    ctx.torznab.copies = [copy("Matrix.1999.ITA.2160p.WEB-DL.HDR.x265-A", gb=18)]
+    r = await ctx.client.post("/api/v1/requests", json={"tmdbId": 603, "replace": True}, headers=headers)
+    rid = r.json()["request"]["id"]
+    assert r.json()["request"]["replaces"] is True
+    await ctx.tick(2)
+    infohash = ctx.engine.only()
+    ctx.engine.metadata(infohash, [("Matrix.2160p.mkv", 18 * GB)])
+    ctx.engine.finish(infohash)
+    await ctx.tick(3)
+    assert (await ctx.get(rid, headers))["state"] == "ready"
+    assert not old.exists()
+    assert not old.parent.exists()
+    trashed = list((ctx.settings.trash_dir).glob("*/Matrix.avi"))
+    assert len(trashed) == 1
+    assert (ctx.settings.movies_dir / FOLDER / f"{FOLDER}.mkv").exists()
+
+    # After 30 days the trash is emptied.
+    ctx.clock.advance(days=31)
+    ctx.worker._last_trash_sweep = None
+    await ctx.tick()
+    assert not list(ctx.settings.trash_dir.glob("*/Matrix.avi"))
+
+
+async def test_jellyfin_down_still_ready(ctx):
+    headers, rid = await start(ctx)
+    ctx.jellyfin.refresh_fails = True
+    await ctx.tick(2)
+    infohash = ctx.engine.only()
+    ctx.engine.metadata(infohash, FILM)
+    ctx.engine.finish(infohash)
+    await ctx.tick(3)
+    req = await ctx.get(rid, headers)
+    assert req["state"] == "ready"
+    assert req["message"] == "Jellyfin non ha risposto: il film comparirà alla prossima scansione"
+
+
+async def test_restart_adds_the_download_again(ctx):
+    headers, rid = await start(ctx)
+    await ctx.tick(2)
+    infohash = ctx.engine.only()
+    ctx.engine.torrents.clear()  # the engine forgot it, like after a restart
+    await ctx.tick()
+    assert ctx.engine.added.count(f"magnet:?xt=urn:btih:{infohash}") == 2
+    assert (await ctx.get(rid, headers))["state"] == "downloading"
+
+
+async def test_events_reach_owner_and_admins(ctx):
+    headers, rid = await start(ctx)
+    me = ctx.worker.events.subscribe("u-mattia", True)
+    other = ctx.worker.events.subscribe("u-anna", False)
+    await ctx.tick()
+    event, data = me.queue.get_nowait()
+    assert event == "request" and data["id"] == rid
+    assert other.queue.empty()
+
+
+async def test_limits_go_to_the_engine(ctx):
+    headers = await ctx.login()
+    await ctx.setup(headers, downloadKbps=5000, uploadKbps=800)
+    await ctx.tick()
+    assert ctx.engine.limits == (5000, 800)

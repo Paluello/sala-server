@@ -41,9 +41,32 @@ class Settings(BaseSettings):
     def database_path(self) -> Path:
         return self.data_dir / "sala.db"
 
+    # Where Jellyfin sees the films folder inside its own container (for example /media/film), so a
+    # path Jellyfin gives back can be found here. Empty = the same path as SALA_MOVIES_DIR.
+    jellyfin_movies_path: str = ""
+
+    torrent_port: int = 6881
+    trash_days: int = 30
+    worker_interval_seconds: float = 3.0
+
     @property
     def trash_dir(self) -> Path:
-        return self.data_dir / "trash"
+        """Inside the films folder (same volume), so moving a 20 GB film to the trash is instant."""
+        return self.movies_dir / ".sala-cestino"
+
+    @property
+    def torrent_state_dir(self) -> Path:
+        return self.data_dir / "torrents"
+
+    def local_movie_path(self, jellyfin_path: str | None) -> Path | None:
+        """A file path as Jellyfin reports it, translated to this container's films folder."""
+        if not jellyfin_path:
+            return None
+        prefix = self.jellyfin_movies_path.rstrip("/")
+        if prefix and (jellyfin_path == prefix or jellyfin_path.startswith(prefix + "/")):
+            return self.movies_dir / jellyfin_path[len(prefix) :].lstrip("/")
+        path = Path(jellyfin_path)
+        return path if path.is_relative_to(self.movies_dir) else None
 
     @cached_property
     def signing_key(self) -> str:

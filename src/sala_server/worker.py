@@ -1,0 +1,470 @@
+"""Moves requests forward: search, choose, download, check, file into the library, refresh Jellyfin, share.
+
+One loop, one tick every few seconds; every step is short and idempotent, so a restart picks up where it was.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import shutil
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from pathlib import Path, PurePosixPath
+
+from sqlalchemy import func, select
+
+from sala_server.clients.torznab import SourceError
+from sala_server.engine import EngineError, TorrentEngine, TorrentStatus
+from sala_server.events import EventBroker
+from sala_server.models import Copy, CopyStatus, Request, RequestState, Source, utcnow
+from sala_server.naming import (
+    BadCopy,
+    TorrentFile,
+    extension,
+    library_target,
+    link_or_copy,
+    movie_folder_name,
+    pick_film_file,
+    subtitle_files,
+    suspicious,
+)
+from sala_server.preferences import Preferences, load_preferences
+from sala_server.release import LANGUAGE_TOKENS
+from sala_server.scoring import language_name, rank_copies
+from sala_server.services import Services
+
+log = logging.getLogger(__name__)
+
+
+class ActionError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+def _source_config(source: Source):
+    from sala_server.routes.settings import source_config
+
+    return source_config(source)
+
+
+class Worker:
+    def __init__(
+        self, services: Services, engine: TorrentEngine, events: EventBroker, clock: Callable[[], datetime] = utcnow
+    ) -> None:
+        self.services = services
+        self.engine = engine
+        self.events = events
+        self.clock = clock
+        self._task: asyncio.Task | None = None
+        self._wake = asyncio.Event()
+        self._lock = asyncio.Lock()
+        self._limits: tuple[int, int] | None = None
+        self._last_trash_sweep: datetime | None = None
+
+    # -- loop ---------------------------------------------------------------------------------
+
+    def start(self) -> None:
+        self._task = asyncio.create_task(self._run(), name="sala-worker")
+
+    async def stop(self) -> None:
+        if self._task:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+
+    def poke(self) -> None:
+        self._wake.set()
+
+    async def _run(self) -> None:
+        while True:
+            try:
+                await self.tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("Worker tick failed")
+            try:
+                await asyncio.wait_for(self._wake.wait(), self.services.settings.worker_interval_seconds)
+            except TimeoutError:
+                pass
+            self._wake.clear()
+
+    async def tick(self) -> None:
+        async with self._lock, self.services.sessions() as session:
+            prefs = await load_preferences(session)
+            await self._apply_limits(prefs)
+            requests = list(
+                await session.scalars(
+                    select(Request)
+                    .where((Request.state.in_(RequestState.WORKING)) | (Request.seeding.is_(True)))
+                    .order_by(Request.id)
+                )
+            )
+            for request in requests:
+                before = (request.state, round(request.progress, 3), request.message, request.seeding)
+                try:
+                    await self._step(session, request, prefs)
+                except Exception as error:  # one broken request must not stop the others
+                    log.exception("Request %s failed", request.id)
+                    self._fail(request, f"Errore inatteso: {error}")
+                await session.commit()
+                if before != (request.state, round(request.progress, 3), request.message, request.seeding):
+                    self._publish(request)
+            await self._sweep_trash()
+
+    async def _apply_limits(self, prefs: Preferences) -> None:
+        limits = (prefs.download_kbps, prefs.upload_kbps)
+        if limits != self._limits:
+            await self.engine.set_limits(*limits)
+            self._limits = limits
+
+    def _publish(self, request: Request) -> None:
+        from sala_server.serialize import request_json
+
+        self.events.publish(request.user_id, "request", request_json(request))
+
+    # -- steps --------------------------------------------------------------------------------
+
+    async def _step(self, session, request: Request, prefs: Preferences) -> None:
+        state = request.state
+        if state == RequestState.QUEUED:
+            await self._search(session, request, prefs)
+        elif state == RequestState.DOWNLOADING:
+            await self._download(session, request, prefs)
+        elif state == RequestState.IMPORTING:
+            await self._import(request)
+        elif state == RequestState.REFRESHING:
+            await self._refresh(request)
+        if request.seeding and request.state not in (RequestState.DOWNLOADING, RequestState.IMPORTING):
+            await self._share(request, prefs)
+
+    async def _search(self, session, request: Request, prefs: Preferences) -> None:
+        request.state = RequestState.SEARCHING
+        request.message = "Cerco chi lo condivide"
+        sources = list(await session.scalars(select(Source).where(Source.enabled.is_(True)).order_by(Source.id)))
+        if not sources:
+            self._fail(request, "Non c'è nessuna fonte nelle impostazioni del server")
+            return
+        try:
+            found, errors = await self.services.torznab.search_all(
+                [_source_config(s) for s in sources],
+                imdb_id=request.imdb_id,
+                title=request.original_title or request.title,
+                year=request.year,
+            )
+        except SourceError as error:
+            found, errors = [], {"": str(error)}
+        ranked = rank_copies(found, prefs, request.original_language, request.year)
+        for old in list(request.copies):
+            await session.delete(old)
+        await session.flush()
+        request.copies = []
+        for rank, scored in enumerate(ranked[:30]):
+            c, info = scored.copy, scored.info
+            request.copies.append(
+                Copy(
+                    rank=rank,
+                    title=c.title,
+                    size_bytes=c.size_bytes,
+                    seeders=c.seeders,
+                    link=c.link,
+                    infohash=c.infohash,
+                    source_name=c.source_name,
+                    score=scored.score,
+                    auto_ok=scored.auto_ok,
+                    detail={
+                        "resolution": info.resolution,
+                        "kind": info.source,
+                        "hdr": info.hdr,
+                        "dolbyVision": info.dolby_vision,
+                        "audio": scored.audio_guess,
+                        "audioName": language_name(scored.audio_guess) if scored.audio_guess else None,
+                        "reasons": scored.reasons,
+                        "problems": scored.problems,
+                    },
+                )
+            )
+        await session.flush()
+        if not request.copies:
+            broken = f" ({len(errors)} fonti non rispondono)" if errors else ""
+            self._fail(request, "Nessuno lo condivide adesso" + broken)
+            return
+        best = next((c for c in request.copies if c.auto_ok), None)
+        if best is None:
+            request.state = RequestState.NEEDS_PICK
+            request.message = "Ti serve una scelta: nessuna copia va bene da sola"
+            return
+        self._choose(request, best)
+
+    def _choose(self, request: Request, copy: Copy) -> None:
+        copy.status = CopyStatus.TRIED
+        request.copy_id = copy.id
+        request.infohash = None
+        request.progress = 0.0
+        request.size_bytes = copy.size_bytes
+        request.state = RequestState.DOWNLOADING
+        request.message = "In attesa di cominciare"
+        request.last_progress_at = self.clock()
+
+    def _download_dir(self, request: Request) -> Path:
+        return self.services.settings.downloads_dir / f"r{request.id}"
+
+    async def _active_downloads(self, session) -> int:
+        return await session.scalar(
+            select(func.count())
+            .select_from(Request)
+            .where(Request.state == RequestState.DOWNLOADING, Request.infohash.is_not(None))
+        )
+
+    def _current_copy(self, request: Request) -> Copy | None:
+        return next((c for c in request.copies if c.id == request.copy_id), None)
+
+    async def _download(self, session, request: Request, prefs: Preferences) -> None:
+        copy = self._current_copy(request)
+        if copy is None:
+            await self._next_copy(request, None, "La copia scelta non c'è più")
+            return
+        status = await self.engine.status(request.infohash) if request.infohash else None
+        if status is None:
+            # Not started yet, or the server restarted: (re)add it when a slot is free.
+            if request.infohash is None and await self._active_downloads(session) >= prefs.max_active_downloads:
+                request.message = "In coda: altri film stanno arrivando"
+                return
+            try:
+                request.infohash = await self.engine.add(copy.link, self._download_dir(request))
+            except EngineError as error:
+                await self._next_copy(request, copy, str(error))
+                return
+            request.message = "Mi collego a chi lo condivide"
+            request.last_progress_at = self.clock()
+            return
+
+        if status.state == "error":
+            await self._next_copy(request, copy, status.error or "Errore del download")
+            return
+        if status.has_metadata:
+            try:
+                pick_film_file(status.files)
+                if suspicious(status.files):
+                    raise BadCopy("Contiene programmi accanto al film")
+            except BadCopy as error:
+                await self._next_copy(request, copy, str(error))
+                return
+            request.size_bytes = status.total_bytes or request.size_bytes
+
+        now = self.clock()
+        if status.progress > request.progress + 0.0005:
+            request.last_progress_at = now
+        request.progress = status.progress
+        request.download_rate = status.download_rate
+        request.peers = status.peers
+        if status.finished:
+            request.state = RequestState.IMPORTING
+            request.message = "Lo sistemo nella libreria"
+            request.download_rate = 0
+            return
+        request.message = self._progress_message(status)
+        stalled_since = request.last_progress_at or request.created_at
+        if now - stalled_since > timedelta(hours=prefs.stall_hours):
+            await self._next_copy(request, copy, f"Ferma da {prefs.stall_hours:g} ore")
+
+    @staticmethod
+    def _progress_message(status: TorrentStatus) -> str:
+        if not status.has_metadata:
+            return "Cerco chi lo condivide"
+        if status.peers == 0:
+            return "In attesa di qualcuno che lo condivida"
+        people = "persona" if status.peers == 1 else "persone"
+        return f"Lo ricevi da {status.peers} {people}"
+
+    async def _next_copy(self, request: Request, failed: Copy | None, reason: str) -> None:
+        if failed is not None:
+            failed.status, failed.failure = CopyStatus.FAILED, reason
+        if request.infohash:
+            await self.engine.remove(request.infohash, delete_files=True)
+            request.infohash = None
+        candidate = next((c for c in request.copies if c.status == CopyStatus.NEW and c.auto_ok), None)
+        if candidate is not None:
+            self._choose(request, candidate)
+            request.message = f"{reason}: provo un'altra copia"
+            return
+        if any(c.status == CopyStatus.NEW for c in request.copies):
+            request.state = RequestState.NEEDS_PICK
+            request.message = f"{reason}. Scegli un'altra copia"
+            request.copy_id = None
+            return
+        self._fail(request, f"{reason}. Non restano altre copie")
+
+    async def _import(self, request: Request) -> None:
+        status = await self.engine.status(request.infohash) if request.infohash else None
+        if status is None or not status.has_metadata:
+            # The engine lost it (restart before the import): download again, files are rechecked.
+            request.state = RequestState.DOWNLOADING
+            return
+        try:
+            target = await asyncio.to_thread(self._place, request, status.files)
+        except BadCopy as error:
+            await self._next_copy(request, self._current_copy(request), str(error))
+            return
+        except OSError as error:
+            self._fail(request, f"Non riesco a scrivere nella cartella dei film: {error.strerror or error}")
+            return
+        request.library_path = str(target)
+        request.seeding = True
+        request.seeding_since = self.clock()
+        request.state = RequestState.REFRESHING
+        request.message = "Aggiorno Jellyfin"
+
+    def _place(self, request: Request, files: list[TorrentFile]) -> Path:
+        settings = self.services.settings
+        film = pick_film_file(files)
+        base = self._download_dir(request)
+        source = base / film.path
+        if not source.exists():
+            raise BadCopy("Il file del film non è dove dovrebbe")
+        target = library_target(settings.movies_dir, request.title, request.year, request.tmdb_id, film)
+
+        old = settings.local_movie_path(request.replaces_path) if request.replaces_path else None
+        if old is not None and old.exists() and not old.samefile(source):
+            self._to_trash(old)
+        if target.exists() and not target.samefile(source):
+            label = self._version_label(request)
+            target = target.with_name(f"{target.stem} - {label}{target.suffix}")
+        link_or_copy(source, target)
+
+        folder = movie_folder_name(request.title, request.year, request.tmdb_id)
+        for i, sub in enumerate(subtitle_files(files, film)):
+            lang = self._subtitle_language(sub.path)
+            name = f"{folder}{'.' + lang if lang else ''}{'.' + str(i) if i else ''}.{extension(sub.path)}"
+            try:
+                link_or_copy(base / sub.path, target.parent / name)
+            except (OSError, FileExistsError):
+                log.warning("Subtitle %s not placed", sub.path)
+        return target
+
+    def _version_label(self, request: Request) -> str:
+        copy = self._current_copy(request)
+        resolution = (copy.detail.get("resolution") if copy else None) or 0
+        return "4K" if resolution >= 2160 else f"{resolution}p" if resolution else f"copia {request.id}"
+
+    @staticmethod
+    def _subtitle_language(path: str) -> str | None:
+        for part in reversed(PurePosixPath(path).stem.lower().replace("_", ".").replace("-", ".").split(".")):
+            if part in LANGUAGE_TOKENS:
+                return LANGUAGE_TOKENS[part]
+            if len(part) == 2 and part.isalpha() and part in LANGUAGE_TOKENS.values():
+                return part
+        return None
+
+    def _to_trash(self, path: Path) -> None:
+        """The old copy of a film: into the trash folder for 30 days, with its folder if it is left empty."""
+        trash = self.services.settings.trash_dir / self.clock().strftime("%Y%m%d-%H%M%S")
+        trash.mkdir(parents=True, exist_ok=True)
+        (self.services.settings.trash_dir / ".ignore").touch()
+        shutil.move(str(path), trash / path.name)
+        try:
+            path.parent.rmdir()
+        except OSError:
+            pass
+
+    async def _sweep_trash(self) -> None:
+        now = self.clock()
+        if self._last_trash_sweep and now - self._last_trash_sweep < timedelta(hours=1):
+            return
+        self._last_trash_sweep = now
+        trash = self.services.settings.trash_dir
+        if not trash.is_dir():
+            return
+        cutoff = now - timedelta(days=self.services.settings.trash_days)
+        for entry in trash.iterdir():
+            try:
+                stamp = datetime.strptime(entry.name, "%Y%m%d-%H%M%S")
+            except ValueError:
+                continue
+            if stamp < cutoff:
+                await asyncio.to_thread(shutil.rmtree, entry, True)
+
+    async def _refresh(self, request: Request) -> None:
+        try:
+            await self.services.jellyfin.refresh_movies()
+            request.message = None
+        except Exception:
+            request.message = "Jellyfin non ha risposto: il film comparirà alla prossima scansione"
+        request.state = RequestState.READY
+        request.finished_at = self.clock()
+
+    async def _share(self, request: Request, prefs: Preferences) -> None:
+        status = await self.engine.status(request.infohash) if request.infohash else None
+        since = request.seeding_since or self.clock()
+        hours = (self.clock() - since).total_seconds() / 3600
+        if status is not None and status.ratio < prefs.seed_ratio and hours < prefs.seed_hours:
+            return
+        copy = self._current_copy(request)
+        if status is None and request.infohash and copy and hours < prefs.seed_hours:
+            # The server restarted while sharing: add it again, libtorrent rechecks the files and goes on.
+            try:
+                await self.engine.add(copy.link, self._download_dir(request))
+                return
+            except EngineError:
+                pass
+        if request.infohash:
+            # The film in the library is a hardlink (or a copy): removing the download keeps it.
+            await self.engine.remove(request.infohash, delete_files=True)
+        await asyncio.to_thread(shutil.rmtree, self._download_dir(request), True)
+        request.seeding = False
+        request.infohash = None
+
+    def _fail(self, request: Request, message: str) -> None:
+        request.state = RequestState.FAILED
+        request.message = message
+        request.finished_at = self.clock()
+        request.download_rate = 0
+
+    # -- actions from the API -----------------------------------------------------------------
+
+    async def pick(self, session, request: Request, copy_id: int) -> None:
+        async with self._lock:
+            if request.state not in (RequestState.NEEDS_PICK, RequestState.DOWNLOADING):
+                raise ActionError("wrong_state", "Questa richiesta non aspetta una scelta")
+            copy = next((c for c in request.copies if c.id == copy_id), None)
+            if copy is None:
+                raise ActionError("not_found", "Copia non trovata")
+            if copy.status == CopyStatus.FAILED:
+                raise ActionError("copy_failed", "Questa copia non è andata, scegline un'altra")
+            if request.infohash:
+                await self.engine.remove(request.infohash, delete_files=True)
+            self._choose(request, copy)
+            await session.commit()
+            self._publish(request)
+        self.poke()
+
+    async def cancel(self, session, request: Request) -> None:
+        async with self._lock:
+            if request.state in RequestState.DONE:
+                raise ActionError("wrong_state", "Questa richiesta è già finita")
+            if request.infohash:
+                await self.engine.remove(request.infohash, delete_files=True)
+            await asyncio.to_thread(shutil.rmtree, self._download_dir(request), True)
+            request.infohash = None
+            request.seeding = False
+            request.state = RequestState.CANCELLED
+            request.message = None
+            request.finished_at = self.clock()
+            await session.commit()
+            self._publish(request)
+
+    async def retry(self, session, request: Request) -> None:
+        async with self._lock:
+            if request.state not in (RequestState.FAILED, RequestState.CANCELLED):
+                raise ActionError("wrong_state", "Si può riprovare solo una richiesta non riuscita")
+            request.state = RequestState.QUEUED
+            request.message = None
+            request.finished_at = None
+            request.copy_id = None
+            await session.commit()
+            self._publish(request)
+        self.poke()

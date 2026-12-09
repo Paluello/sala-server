@@ -16,9 +16,12 @@ from sala_server.clients.tmdb import TmdbClient
 from sala_server.clients.torznab import TorznabClient
 from sala_server.config import Settings
 from sala_server.db import make_engine, make_sessionmaker, run_migrations
-from sala_server.routes import auth, catalog
+from sala_server.engine import TorrentEngine
+from sala_server.events import EventBroker
+from sala_server.routes import auth, catalog, requests
 from sala_server.routes import settings as settings_routes
 from sala_server.services import Services
+from sala_server.worker import Worker
 
 
 def prepare_downloads(settings: Settings) -> None:
@@ -38,6 +41,8 @@ def create_app(
     jellyfin: JellyfinClient | None = None,
     tmdb: TmdbClient | None = None,
     torznab: TorznabClient | None = None,
+    engine: TorrentEngine | None = None,
+    start_worker: bool = True,
 ) -> FastAPI:
     settings = settings or Settings()
 
@@ -46,18 +51,29 @@ def create_app(
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         await asyncio.to_thread(prepare_downloads, settings)
         await asyncio.to_thread(run_migrations, settings.database_path)
-        engine = make_engine(settings.database_path)
-        app.state.services = Services(
+        db_engine = make_engine(settings.database_path)
+        services = Services(
             settings=settings,
-            sessions=make_sessionmaker(engine),
+            sessions=make_sessionmaker(db_engine),
             jellyfin=jellyfin or JellyfinClient(settings.jellyfin_url, settings.jellyfin_api_key),
             tmdb=tmdb or TmdbClient(settings.tmdb_url, settings.tmdb_image_url),
             torznab=torznab or TorznabClient(settings.source_timeout_seconds),
         )
+        torrents = engine
+        if torrents is None:
+            from sala_server.engine import LibtorrentEngine
+
+            torrents = LibtorrentEngine(settings.torrent_state_dir, settings.torrent_port)
+        worker = Worker(services, torrents, EventBroker())
+        app.state.services, app.state.worker = services, worker
+        if start_worker:
+            worker.start()
         try:
             yield
         finally:
-            await engine.dispose()
+            await worker.stop()
+            await torrents.close()
+            await db_engine.dispose()
 
     app = FastAPI(title="Sala-server", version=__version__, lifespan=lifespan)
 
@@ -72,7 +88,7 @@ def create_app(
         message = str(first.get("msg", "Dati non validi")).removeprefix("Value error, ")
         return JSONResponse(status_code=422, content={"error": {"code": "invalid", "message": message}})
 
-    for module in (auth, settings_routes, catalog):
+    for module in (auth, settings_routes, catalog, requests):
         app.include_router(module.router, prefix="/api/v1")
     return app
 

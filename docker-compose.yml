@@ -11,11 +11,16 @@ services:
     user: "${PUID:-1000}:${PGID:-1000}"  # il proprietario della cartella dei film
     ports:
       - "8585:8585"
+      # La porta da cui chi condivide si collega. Aprila sul router per ricevere più in fretta (facoltativo).
+      - "6881:6881/tcp"
+      - "6881:6881/udp"
     environment:
       # L'indirizzo di Jellyfin visto dal container (IP del NAS e porta di Jellyfin).
       SALA_JELLYFIN_URL: "http://192.168.1.10:8096"
       # Jellyfin › Pannello di controllo › Chiavi API › nuova chiave "Sala-server".
       SALA_JELLYFIN_API_KEY: ""
+      # Dove Jellyfin vede la cartella dei film nel suo container (serve per sostituire una copia vecchia).
+      SALA_JELLYFIN_MOVIES_PATH: "/media/film"
       TZ: "Europe/Rome"
     volumes:
       - ./data:/data

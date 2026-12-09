@@ -39,6 +39,16 @@ class Preferences(BaseModel):
     min_seeders: int = 2
     avoid_words: list[str] = Field(default_factory=list, max_length=50)
 
+    # Downloads.
+    max_active_downloads: int = Field(default=2, ge=1, le=10)
+    download_kbps: int = Field(default=0, ge=0)  # 0 = no limit
+    upload_kbps: int = Field(default=0, ge=0)
+    # After the download the copy keeps being shared until one of these is reached.
+    seed_ratio: float = Field(default=1.0, ge=0)
+    seed_hours: float = Field(default=72, ge=0)
+    # A download that does not move for this long is dropped for the next copy.
+    stall_hours: float = Field(default=6, gt=0)
+
     @field_validator("audio_languages", "original_languages", "subtitle_languages")
     @classmethod
     def _codes(cls, value: list[str]) -> list[str]:

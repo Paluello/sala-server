@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sala_server.models import User, utcnow
 from sala_server.security import InvalidToken, read_token
 from sala_server.services import Services
+from sala_server.worker import Worker
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -22,6 +23,10 @@ def api_error(status: int, code: str, message: str) -> HTTPException:
 
 def get_services(request: Request) -> Services:
     return request.app.state.services
+
+
+def get_worker(request: Request) -> Worker:
+    return request.app.state.worker
 
 
 async def get_session(services: Annotated[Services, Depends(get_services)]) -> AsyncIterator[AsyncSession]:
@@ -55,6 +60,7 @@ async def admin_user(user: Annotated[User, Depends(current_user)]) -> User:
 
 
 ServicesDep = Annotated[Services, Depends(get_services)]
+WorkerDep = Annotated[Worker, Depends(get_worker)]
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 UserDep = Annotated[User, Depends(current_user)]
 AdminDep = Annotated[User, Depends(admin_user)]

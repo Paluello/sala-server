@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +14,9 @@ from sala_server.clients.jellyfin import InvalidCredentials, JellyfinUser, Libra
 from sala_server.clients.tmdb import CatalogNotConfigured, NotFound
 from sala_server.clients.torznab import SourceConfig, SourceError
 from sala_server.config import Settings
+from sala_server.engine import EngineError, TorrentStatus, magnet_infohash
+from sala_server.models import utcnow
+from sala_server.naming import TorrentFile
 from sala_server.scoring import Copy
 
 GB = 1024**3
@@ -39,6 +44,13 @@ class FakeJellyfin:
         }
         self.library: list[LibraryMovie] = []
         self.up = True
+        self.refresh_calls = 0
+        self.refresh_fails = False
+
+    async def refresh_movies(self) -> None:
+        self.refresh_calls += 1
+        if self.refresh_fails:
+            raise RuntimeError("down")
 
     async def ping(self) -> bool:
         return self.up
@@ -94,8 +106,77 @@ class FakeTorznab:
         return list(self.copies), errors
 
 
+class FakeEngine:
+    def __init__(self) -> None:
+        self.torrents: dict[str, TorrentStatus] = {}
+        self.paths: dict[str, Path] = {}
+        self.added: list[str] = []
+        self.removed: list[tuple[str, bool]] = []
+        self.bad_links: set[str] = set()
+        self.limits: tuple[int, int] | None = None
+
+    async def add(self, link: str, save_path: Path) -> str:
+        if link in self.bad_links:
+            raise EngineError("Il file della copia non è valido")
+        infohash = magnet_infohash(link) or hashlib.sha1(link.encode()).hexdigest()
+        self.added.append(link)
+        self.torrents.setdefault(infohash, TorrentStatus(infohash=infohash, state="metadata"))
+        self.paths[infohash] = save_path
+        return infohash
+
+    async def status(self, infohash: str) -> TorrentStatus | None:
+        return self.torrents.get(infohash)
+
+    async def remove(self, infohash: str, delete_files: bool) -> None:
+        self.removed.append((infohash, delete_files))
+        self.torrents.pop(infohash, None)
+
+    async def set_limits(self, download_kbps: int, upload_kbps: int) -> None:
+        self.limits = (download_kbps, upload_kbps)
+
+    async def close(self) -> None:
+        pass
+
+    # test helpers
+    def only(self) -> str:
+        assert len(self.torrents) == 1, self.torrents
+        return next(iter(self.torrents))
+
+    def metadata(self, infohash: str, files: list[tuple[str, int]], peers: int = 5) -> None:
+        status = self.torrents[infohash]
+        status.files = [TorrentFile(p, size) for p, size in files]
+        status.total_bytes = sum(size for _, size in files)
+        status.state, status.peers = "downloading", peers
+
+    def progress(self, infohash: str, value: float) -> None:
+        self.torrents[infohash].progress = value
+
+    def finish(self, infohash: str, write: bool = True) -> None:
+        status = self.torrents[infohash]
+        status.progress, status.state = 1.0, "seeding"
+        if write:
+            for f in status.files:
+                path = self.paths[infohash] / f.path
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"x" * 16)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = utcnow()
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, **kwargs: float) -> None:
+        self.now += timedelta(**kwargs)
+
+
 def copy(title: str, gb: float = 10, seeders: int = 50, infohash: str | None = None) -> Copy:
-    return Copy(title=title, size_bytes=int(gb * GB), seeders=seeders, infohash=infohash or title[:40].lower())
+    infohash = infohash or hashlib.sha1(title.encode()).hexdigest()
+    return Copy(
+        title=title, size_bytes=int(gb * GB), seeders=seeders, infohash=infohash, link=f"magnet:?xt=urn:btih:{infohash}"
+    )
 
 
 @pytest.fixture
@@ -111,8 +192,22 @@ def settings(tmp_path: Path) -> Settings:
 
 
 class Ctx:
-    def __init__(self, client, jellyfin, tmdb, torznab) -> None:
-        self.client, self.jellyfin, self.tmdb, self.torznab = client, jellyfin, tmdb, torznab
+    def __init__(self, app, client, jellyfin, tmdb, torznab, engine, clock, settings) -> None:
+        self.app, self.client, self.jellyfin, self.tmdb, self.torznab = app, client, jellyfin, tmdb, torznab
+        self.engine, self.clock, self.settings = engine, clock, settings
+
+    @property
+    def worker(self):
+        return self.app.state.worker
+
+    async def tick(self, times: int = 1) -> None:
+        for _ in range(times):
+            await self.worker.tick()
+
+    async def get(self, request_id: int, headers: dict[str, str]) -> dict[str, Any]:
+        response = await self.client.get(f"/api/v1/requests/{request_id}", headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
 
     async def login(self, username: str = "mattia", password: str = "segreto") -> dict[str, str]:
         response = await self.client.post("/api/v1/auth/login", json={"username": username, "password": password})
@@ -132,9 +227,10 @@ class Ctx:
 
 @pytest.fixture
 async def ctx(settings: Settings):
-    jellyfin, tmdb, torznab = FakeJellyfin(), FakeTmdb(), FakeTorznab()
-    app = create_app(settings, jellyfin=jellyfin, tmdb=tmdb, torznab=torznab)
+    jellyfin, tmdb, torznab, engine, clock = FakeJellyfin(), FakeTmdb(), FakeTorznab(), FakeEngine(), Clock()
+    app = create_app(settings, jellyfin=jellyfin, tmdb=tmdb, torznab=torznab, engine=engine, start_worker=False)
     async with LifespanManager(app):
+        app.state.worker.clock = clock
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            yield Ctx(client, jellyfin, tmdb, torznab)
+            yield Ctx(app, client, jellyfin, tmdb, torznab, engine, clock, settings)

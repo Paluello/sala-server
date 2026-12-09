@@ -2,7 +2,7 @@
 
 Segue il [progetto](progetto/2026-12-05-sala-design.md). Ogni passo è una PR con i suoi test.
 
-## Passo 1: fondamenta e scelta della copia (questa PR, 0.1.0)
+## Passo 1: fondamenta e scelta della copia (0.1.0, fatto)
 - Python 3.13, FastAPI, SQLite con migrazioni Alembic, come Jade-Server. Docker, CI, immagine su ghcr.io da main.
 - Accesso con l'account Jellyfin (password o sessione dell'app); chi amministra Jellyfin amministra Sala-server.
 - Preferenze del primo avvio: lingue dell'audio in ordine, "va bene anche la lingua originale" (con l'elenco
@@ -21,7 +21,7 @@ Segue il [progetto](progetto/2026-12-05-sala-design.md). Ogni passo è una PR co
 - I download stanno in `.sala-download` dentro la cartella dei film montata una sola volta: Linux rifiuta gli
   hardlink tra due montaggi diversi anche sullo stesso disco. Il file `.ignore` tiene Jellyfin lontano.
 
-## Passo 2: richieste e download (0.2.0)
+## Passo 2: richieste e download (0.2.0, fatto)
 - Tabelle richieste e copie; stati: in coda, cerco, ti serve una scelta, in arrivo, sistemo, aggiorno Jellyfin,
   pronto, non riuscito, annullato. Una richiesta viva per film.
 - Motore libtorrent 2.x incorporato (ruota pronta per Python 3.13 su x86_64), dietro un'interfaccia con un
@@ -30,6 +30,7 @@ Segue il [progetto](progetto/2026-12-05-sala-design.md). Ogni passo è una PR co
   alla successiva) > hardlink > aggiornamento della sola libreria film > pronto.
 - Copia migliore di un film già presente: la vecchia nel cestino del server per 30 giorni.
 - Eventi in tempo reale (SSE) per le app.
+- Dopo un riavvio i download e le condivisioni ripartono da soli (libtorrent ricontrolla i pezzi già presenti).
 
 ## Passo 3: pagina web e 1.0
 - Pagina di configurazione (primo avvio con le lingue, Jellyfin, TMDB, fonti, limiti, VPN) e ricerca semplice

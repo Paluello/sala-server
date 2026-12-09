@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
@@ -28,7 +28,7 @@ def user_json(user: User) -> dict:
 
 
 @router.get("/health")
-async def health(services: ServicesDep, session: SessionDep) -> dict:
+async def health(request: Request, services: ServicesDep, session: SessionDep) -> dict:
     """Open to everyone, so an app can tell a Sala-server apart before signing in."""
     prefs = await load_preferences(session)
     sources = await session.scalar(select(func.count()).select_from(Source).where(Source.enabled.is_(True)))
@@ -40,6 +40,7 @@ async def health(services: ServicesDep, session: SessionDep) -> dict:
         "catalog": "ok" if await services.tmdb_key(session) else "not_configured",
         "sources": sources or 0,
         "setupNeeded": not prefs.configured,
+        "vpn": "off" if services.vpn is None else ("down" if request.app.state.worker.vpn_down else "ok"),
     }
 
 

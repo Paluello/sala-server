@@ -114,6 +114,7 @@ class FakeEngine:
         self.removed: list[tuple[str, bool]] = []
         self.bad_links: set[str] = set()
         self.limits: tuple[int, int] | None = None
+        self.paused = False
 
     async def add(self, link: str, save_path: Path) -> str:
         if link in self.bad_links:
@@ -133,6 +134,12 @@ class FakeEngine:
 
     async def set_limits(self, download_kbps: int, upload_kbps: int) -> None:
         self.limits = (download_kbps, upload_kbps)
+
+    async def pause(self) -> None:
+        self.paused = True
+
+    async def resume(self) -> None:
+        self.paused = False
 
     async def close(self) -> None:
         pass
@@ -159,6 +166,14 @@ class FakeEngine:
                 path = self.paths[infohash] / f.path
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b"x" * 16)
+
+
+class FakeVpn:
+    def __init__(self) -> None:
+        self.up = True
+
+    async def connected(self) -> bool:
+        return self.up
 
 
 class Clock:

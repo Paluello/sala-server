@@ -577,7 +577,7 @@ async function settingsScreen() {
   const draw = () => {
     main.innerHTML = `
       <h1>Impostazioni</h1>
-      <p class="muted">Sala-server ${esc(health.version)} · Jellyfin ${health.jellyfin === "ok" ? "raggiungibile" : '<span class="error">non raggiungibile</span>'}</p>
+      <p class="muted">Sala-server ${esc(health.version)} · Jellyfin ${health.jellyfin === "ok" ? "raggiungibile" : '<span class="error">non raggiungibile</span>'}${health.vpn === "off" ? "" : health.vpn === "ok" ? " · VPN collegata" : ' · <span class="error">VPN spenta, download in pausa</span>'}</p>
       <form class="panel" id="prefs"><h2>Lingue</h2>${prefsForm(prefs)}</form>
       <form class="panel" id="limits"><h2>Copie e download</h2>${limitsForm(prefs)}</form>
       <div class="row" style="margin-bottom:24px"><button class="primary" id="save-prefs" type="button">Salva</button><span id="prefs-msg" class="muted" role="status"></span></div>

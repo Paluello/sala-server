@@ -59,6 +59,8 @@ class TorrentEngine(Protocol):
     async def status(self, infohash: str) -> TorrentStatus | None: ...
     async def remove(self, infohash: str, delete_files: bool) -> None: ...
     async def set_limits(self, download_kbps: int, upload_kbps: int) -> None: ...
+    async def pause(self) -> None: ...
+    async def resume(self) -> None: ...
     async def close(self) -> None: ...
 
 
@@ -196,6 +198,12 @@ class LibtorrentEngine:
             self.session.apply_settings,
             {"download_rate_limit": download_kbps * 1024, "upload_rate_limit": upload_kbps * 1024},
         )
+
+    async def pause(self) -> None:
+        await asyncio.to_thread(self.session.pause)
+
+    async def resume(self) -> None:
+        await asyncio.to_thread(self.session.resume)
 
     async def close(self) -> None:
         started = time.monotonic()

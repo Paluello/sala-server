@@ -1,0 +1,45 @@
+# Sala-server dietro una VPN (facoltativo). Tutto il traffico di Sala-server passa dal container
+# della VPN (gluetun, un client VPN open source che supporta molti fornitori): se la VPN cade, il
+# suo firewall blocca tutto e Sala-server mette in pausa i download finché non torna.
+# Configura il tuo fornitore seguendo la documentazione di gluetun, poi: docker compose -f docker-compose.vpn.yml up -d
+services:
+  vpn:
+    image: qmcgaw/gluetun:latest
+    container_name: sala-vpn
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports:
+      - "8585:8585"  # la pagina di Sala-server si apre da qui
+    environment:
+      VPN_SERVICE_PROVIDER: ""     # il tuo fornitore
+      VPN_TYPE: "wireguard"
+      WIREGUARD_PRIVATE_KEY: ""
+      SERVER_COUNTRIES: ""
+      # Se il fornitore inoltra una porta, mettila qui e in SALA_TORRENT_PORT per ricevere più in fretta.
+      # FIREWALL_VPN_INPUT_PORTS: "6881"
+      # Il controllo dello stato usato da Sala-server, protetto da una chiave che scegli tu.
+      HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE: '{"auth":"apikey","apikey":"cambia-questa-chiave"}'
+      TZ: "Europe/Rome"
+
+  sala-server:
+    image: ghcr.io/paluello/sala-server:latest
+    container_name: sala-server
+    restart: unless-stopped
+    network_mode: "service:vpn"
+    depends_on:
+      - vpn
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      SALA_JELLYFIN_URL: "http://192.168.1.10:8096"
+      SALA_JELLYFIN_API_KEY: ""
+      SALA_JELLYFIN_MOVIES_PATH: "/media/film"
+      SALA_VPN_REQUIRED: "true"
+      SALA_VPN_STATUS_URL: "http://127.0.0.1:8000/v1/vpn/status"
+      SALA_VPN_API_KEY: "cambia-questa-chiave"
+      TZ: "Europe/Rome"
+    volumes:
+      - ./data:/data
+      - /percorso/dei/film:/films

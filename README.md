@@ -4,10 +4,10 @@ Sala-server è il compagno facoltativo dell'app **Sala**, un client di Jellyfin 
 Quando l'app è collegata a Sala-server compaiono le richieste: cerchi un film, il server trova chi lo
 condivide, lo riceve, lo sistema nella cartella dei film come vuole Jellyfin e aggiorna la libreria.
 
-> Stato: versione 0.3, con la pagina web su `http://IP-del-NAS:8585`. Accesso con Jellyfin, preferenze del primo avvio, catalogo TMDB,
+> Stato: versione 1.0, con la pagina web su `http://IP-del-NAS:8585`. Accesso con Jellyfin, preferenze del primo avvio, catalogo TMDB,
 > controllo "ce l'ho già", fonti Torznab, scelta della copia spiegata, download con il motore BitTorrent
-> incorporato (libtorrent), sistemazione nella cartella dei film e aggiornamento di Jellyfin. Manca la VPN
-> facoltativa, che arriva con la 1.0. Il progetto completo è in [docs/progetto](docs/progetto).
+> incorporato (libtorrent), sistemazione nella cartella dei film e aggiornamento di Jellyfin. VPN facoltativa
+> con pausa dei download se cade. Il progetto completo è in [docs/progetto](docs/progetto).
 
 ## Cosa serve
 
@@ -29,6 +29,13 @@ docker compose up -d
 Poi apri `http://IP-del-NAS:8585` ed entra con un account amministratore di Jellyfin. Il primo avvio chiede tre
 cose: le lingue dell'audio in ordine (e se va bene anche la lingua originale del film), la chiave TMDB e la prima
 fonte. Dopo puoi cercare un film, chiederlo e seguirlo in "I miei film". L'API è documentata su `/docs`.
+
+## VPN (facoltativa)
+
+[docker-compose.vpn.yml](docker-compose.vpn.yml) mette Sala-server nella rete di un container VPN. Con
+`SALA_VPN_REQUIRED=true` Sala-server chiede ogni pochi secondi alla VPN se è collegata e, se non lo è, mette in
+pausa download e condivisioni finché non torna. Il firewall del container VPN blocca comunque tutto il traffico
+fuori dal tunnel. `/api/v1/health` dice `"vpn": "ok"`, `"down"` o `"off"`.
 
 ## API (v1)
 

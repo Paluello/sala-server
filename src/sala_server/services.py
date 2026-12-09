@@ -11,6 +11,7 @@ from sala_server.clients.tmdb import TmdbClient
 from sala_server.clients.torznab import TorznabClient
 from sala_server.config import Settings
 from sala_server.models import Setting
+from sala_server.vpn import VpnGuard
 
 TMDB_KEY = "tmdb"
 
@@ -22,6 +23,7 @@ class Services:
     jellyfin: JellyfinClient
     tmdb: TmdbClient
     torznab: TorznabClient
+    vpn: VpnGuard | None = None
 
     async def tmdb_key(self, session: AsyncSession) -> str:
         """The key saved from the settings page, else SALA_TMDB_API_KEY."""

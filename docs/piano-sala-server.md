@@ -36,7 +36,7 @@ Segue il [progetto](progetto/2026-12-05-sala-design.md). Ogni passo è una PR co
 - Pagina di configurazione (primo avvio con le lingue, Jellyfin, TMDB, fonti, limiti, VPN) e ricerca semplice
   per chiedere film finché l'app non c'è. Stile come le app: nero, font di sistema, azzurro.
 - Pagina in `web/`, file semplici senza build, servita dal server; eventi con `?token=` perché EventSource non manda intestazioni.
-- Per la 1.0 resta la VPN facoltativa: compose d'esempio con un container VPN e blocco dei download se cade.
+- 1.0 (fatto): VPN facoltativa: compose d'esempio con un container VPN e blocco dei download se cade.
 - Pagina Informazioni con l'attribuzione TMDB.
 
 ## Fase 0 in parallelo: prova dei player

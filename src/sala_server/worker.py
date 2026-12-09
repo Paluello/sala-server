@@ -62,6 +62,7 @@ class Worker:
         self._lock = asyncio.Lock()
         self._limits: tuple[int, int] | None = None
         self._last_trash_sweep: datetime | None = None
+        self.vpn_down = False
 
     # -- loop ---------------------------------------------------------------------------------
 
@@ -97,6 +98,7 @@ class Worker:
         async with self._lock, self.services.sessions() as session:
             prefs = await load_preferences(session)
             await self._apply_limits(prefs)
+            await self._check_vpn()
             requests = list(
                 await session.scalars(
                     select(Request)
@@ -116,6 +118,20 @@ class Worker:
                     self._publish(request)
             await self._sweep_trash()
 
+    async def _check_vpn(self) -> None:
+        """With the VPN required, nothing is received or shared while it is down."""
+        if self.services.vpn is None:
+            return
+        connected = await self.services.vpn.connected()
+        if not connected and not self.vpn_down:
+            log.warning("VPN down: torrents paused")
+            await self.engine.pause()
+            self.vpn_down = True
+        elif connected and self.vpn_down:
+            log.info("VPN back: torrents resumed")
+            await self.engine.resume()
+            self.vpn_down = False
+
     async def _apply_limits(self, prefs: Preferences) -> None:
         limits = (prefs.download_kbps, prefs.upload_kbps)
         if limits != self._limits:
@@ -134,12 +150,21 @@ class Worker:
         if state == RequestState.QUEUED:
             await self._search(session, request, prefs)
         elif state == RequestState.DOWNLOADING:
+            if self.vpn_down:
+                request.message = "La VPN è spenta: download in pausa"
+                request.download_rate = 0
+                request.last_progress_at = self.clock()  # a pause is not a stalled copy
+                return
             await self._download(session, request, prefs)
         elif state == RequestState.IMPORTING:
             await self._import(request)
         elif state == RequestState.REFRESHING:
             await self._refresh(request)
-        if request.seeding and request.state not in (RequestState.DOWNLOADING, RequestState.IMPORTING):
+        if (
+            request.seeding
+            and not self.vpn_down
+            and request.state not in (RequestState.DOWNLOADING, RequestState.IMPORTING)
+        ):
             await self._share(request, prefs)
 
     async def _search(self, session, request: Request, prefs: Preferences) -> None:

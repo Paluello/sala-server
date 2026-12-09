@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     # The settings page (plain files). In the image it sits at /app/web; from a checkout, next to src/.
     web_dir: Path = Path(__file__).resolve().parents[2] / "web"
 
+    # Optional VPN: run Sala-server inside a VPN container's network (see docker-compose.vpn.yml). When
+    # required, downloads pause whenever the VPN's status address does not say it is running.
+    vpn_required: bool = False
+    vpn_status_url: str = "http://127.0.0.1:8000/v1/vpn/status"
+    vpn_api_key: str = ""
+
     torrent_port: int = 6881
     trash_days: int = 30
     worker_interval_seconds: float = 3.0

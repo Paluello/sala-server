@@ -22,6 +22,7 @@ from sala_server.events import EventBroker
 from sala_server.routes import auth, catalog, requests
 from sala_server.routes import settings as settings_routes
 from sala_server.services import Services
+from sala_server.vpn import VpnGuard
 from sala_server.worker import Worker
 
 
@@ -43,6 +44,7 @@ def create_app(
     tmdb: TmdbClient | None = None,
     torznab: TorznabClient | None = None,
     engine: TorrentEngine | None = None,
+    vpn: VpnGuard | None = None,
     start_worker: bool = True,
 ) -> FastAPI:
     settings = settings or Settings()
@@ -59,6 +61,7 @@ def create_app(
             jellyfin=jellyfin or JellyfinClient(settings.jellyfin_url, settings.jellyfin_api_key),
             tmdb=tmdb or TmdbClient(settings.tmdb_url, settings.tmdb_image_url),
             torznab=torznab or TorznabClient(settings.source_timeout_seconds),
+            vpn=vpn or (VpnGuard(settings.vpn_status_url, settings.vpn_api_key) if settings.vpn_required else None),
         )
         torrents = engine
         if torrents is None:

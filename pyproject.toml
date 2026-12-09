@@ -1,6 +1,6 @@
 [project]
 name = "sala-server"
-version = "0.3.0"
+version = "1.0.0"
 description = "Companion server for the Sala film app: find a film, receive it from the people sharing it, file it into Jellyfin"
 readme = "README.md"
 license = "AGPL-3.0-only"

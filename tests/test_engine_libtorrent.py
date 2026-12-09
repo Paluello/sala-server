@@ -41,6 +41,8 @@ async def test_add_check_and_seed(tmp_path: Path, monkeypatch):
         assert status is not None and status.finished, status
         assert [f.path for f in status.files] == ["Film.2020.1080p/Film.2020.1080p.mkv"]
         await engine.set_limits(1000, 100)
+        await engine.pause()
+        await engine.resume()
         await engine.remove(infohash, delete_files=False)
         assert await engine.status(infohash) is None
         assert film.exists()

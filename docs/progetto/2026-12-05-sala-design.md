@@ -49,7 +49,7 @@ Dentro il server resta la scelta del 5 dic: **tutto in un container** con il mot
 - **Già in libreria:** prima di cercare chiede a Jellyfin (per ID, poi titolo+anno). Se c'è lo dice; si può chiedere comunque (per esempio una qualità migliore).
 - **Fonti:** fase 1 indirizzi Torznab/RSS inseriti dall'utente (funziona con il Jackett già presente); fase 2 definizioni di siti caricate da una cartella dell'utente nel formato aperto YAML di Jackett/Prowlarr (Cardigann). Il repo contiene il lettore, non le definizioni.
 - **Punteggio delle copie:** lingua dell'audio, sottotitoli, risoluzione, sorgente, dimensione rispetto a un limite, quante persone la condividono, parole da evitare (CAM, TS). **Adatta allo streaming:** per il 4K preferire WEB-DL (15-25 GB) ai remux (50-80 GB), con limite di GB scelto dall'utente. Se nessuna copia supera la soglia: "Ti serve una scelta".
-- **Lingua (Mattia, 5 dic):** audio italiano; va bene solo inglese se il film è nato in inglese; per le altre lingue serve l'italiano.
+- **Lingue (Mattia, 9 dic):** si scelgono al primo avvio, non sono fisse: elenco di lingue dell'audio preferite in ordine, più l'opzione "va bene anche la lingua originale del film" (per Mattia: italiano, poi originale se è inglese). Stessa cosa per i sottotitoli.
 - **Download:** libtorrent nel container, coda, limiti di velocità, regole di condivisione dopo il download (rapporto o tempo).
 - **Sistemazione:** hardlink del file video in `Film/Titolo (Anno) [tmdbid-123]/Titolo (Anno) [tmdbid-123].mkv` (niente spazio doppio, la condivisione continua), poi aggiornamento della libreria Jellyfin. Scarta campioni, eseguibili, archivi sospetti; un torrent con solo .exe o archivi è una copia cattiva e si passa alla successiva.
 - **Copia migliore di un film già presente (scelta di Claude):** quando la nuova arriva prende il posto della vecchia; la vecchia va nel cestino del server per 30 giorni (come Jade-Server) e smette di essere condivisa.
@@ -85,7 +85,7 @@ Dentro il server resta la scelta del 5 dic: **tutto in un container** con il mot
 0. **Prove (pochi giorni):** riproduzione diretta di 3-4 file veri del NAS (un 4K HDR HEVC, un MKV con DTS, uno con sottotitoli PGS) su Mac, iPad e Android TV con i player candidati, misurando se scatta. Decide i player. In parallelo: fondamenta di sala-server (login Jellyfin, database, Docker, CI).
 1. **Sala-server 1.0:** catalogo, controllo libreria, fonti Torznab/RSS, punteggio, download, sistemazione, Jellyfin, API, pagina di configurazione, VPN facoltativa. La pagina del server ha anche una ricerca semplice per chiedere film finché l'app non c'è (scelta di Claude).
 2. **App Mac/iPad 1.0:** libreria e riproduzione diretta senza server; richieste con server. Da qui si spengono qBittorrent e l'interfaccia attuale (Jackett resta).
-3. **Via Jackett:** lettore delle definizioni da cartella.
+3. **Via Jackett:** lettore delle definizioni da cartella, con importazione automatica dei siti già configurati in Jackett (si legge la sua cartella), poi Jackett si cancella.
 4. **App Android TV 1.0.**
 5. Rifinitura: cronologia, pulizia download vecchi, spazio libero, iPhone.
 

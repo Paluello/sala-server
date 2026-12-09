@@ -52,6 +52,8 @@ Dentro il server resta la scelta del 5 dic: **tutto in un container** con il mot
 - **Lingua (Mattia, 5 dic):** audio italiano; va bene solo inglese se il film è nato in inglese; per le altre lingue serve l'italiano.
 - **Download:** libtorrent nel container, coda, limiti di velocità, regole di condivisione dopo il download (rapporto o tempo).
 - **Sistemazione:** hardlink del file video in `Film/Titolo (Anno) [tmdbid-123]/Titolo (Anno) [tmdbid-123].mkv` (niente spazio doppio, la condivisione continua), poi aggiornamento della libreria Jellyfin. Scarta campioni, eseguibili, archivi sospetti; un torrent con solo .exe o archivi è una copia cattiva e si passa alla successiva.
+- **Copia migliore di un film già presente (scelta di Claude):** quando la nuova arriva prende il posto della vecchia; la vecchia va nel cestino del server per 30 giorni (come Jade-Server) e smette di essere condivisa.
+- **Dove si usa (scelta di Claude):** in casa e da fuori con Tailscale, come Jellyfin oggi; niente esposizione su internet. Il 4K diretto da fuori casa non è un obiettivo.
 - **VPN facoltativa** dalla prima versione, con blocco dei download se cade (compose di esempio con un container VPN accanto). Mattia (5 dic): il rischio è lo stesso di qBittorrent, la accende lui se vuole.
 - **Pagina web del server:** solo configurazione (Jellyfin, chiave TMDB, fonti, cartelle, preferenze copie, VPN) e stato. Le richieste si fanno dalle app.
 - **API per le app:** catalogo e ricerca, scheda film con la copia scelta, richieste, "I miei film" (da scegliere, in arrivo, pronti), elenco copie con motivi, avanzamento via SSE, salute del server. Documentata con OpenAPI, versionata.
@@ -81,8 +83,8 @@ Dentro il server resta la scelta del 5 dic: **tutto in un container** con il mot
 
 ## Fasi
 0. **Prove (pochi giorni):** riproduzione diretta di 3-4 file veri del NAS (un 4K HDR HEVC, un MKV con DTS, uno con sottotitoli PGS) su Mac, iPad e Android TV con i player candidati, misurando se scatta. Decide i player. In parallelo: fondamenta di sala-server (login Jellyfin, database, Docker, CI).
-1. **Sala-server 1.0:** catalogo, controllo libreria, fonti Torznab/RSS, punteggio, download, sistemazione, Jellyfin, API, pagina di configurazione, VPN facoltativa. Da qui si spengono qBittorrent e l'interfaccia attuale (Jackett resta).
-2. **App Mac/iPad 1.0:** libreria e riproduzione diretta senza server; richieste con server.
+1. **Sala-server 1.0:** catalogo, controllo libreria, fonti Torznab/RSS, punteggio, download, sistemazione, Jellyfin, API, pagina di configurazione, VPN facoltativa. La pagina del server ha anche una ricerca semplice per chiedere film finché l'app non c'è (scelta di Claude).
+2. **App Mac/iPad 1.0:** libreria e riproduzione diretta senza server; richieste con server. Da qui si spengono qBittorrent e l'interfaccia attuale (Jackett resta).
 3. **Via Jackett:** lettore delle definizioni da cartella.
 4. **App Android TV 1.0.**
 5. Rifinitura: cronologia, pulizia download vecchi, spazio libero, iPhone.

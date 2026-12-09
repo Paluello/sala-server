@@ -1,0 +1,85 @@
+"""Application factory."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from sala_server import __version__
+from sala_server.clients.jellyfin import JellyfinClient
+from sala_server.clients.tmdb import TmdbClient
+from sala_server.clients.torznab import TorznabClient
+from sala_server.config import Settings
+from sala_server.db import make_engine, make_sessionmaker, run_migrations
+from sala_server.routes import auth, catalog
+from sala_server.routes import settings as settings_routes
+from sala_server.services import Services
+
+
+def prepare_downloads(settings: Settings) -> None:
+    """Creates the downloads folder with an .ignore file, so Jellyfin never lists half-received films."""
+    try:
+        settings.downloads_dir.mkdir(parents=True, exist_ok=True)
+        marker = settings.downloads_dir / ".ignore"
+        if not marker.exists():
+            marker.touch()
+    except OSError as error:
+        logging.getLogger(__name__).warning("Downloads folder %s not ready: %s", settings.downloads_dir, error)
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    jellyfin: JellyfinClient | None = None,
+    tmdb: TmdbClient | None = None,
+    torznab: TorznabClient | None = None,
+) -> FastAPI:
+    settings = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        settings.data_dir.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(prepare_downloads, settings)
+        await asyncio.to_thread(run_migrations, settings.database_path)
+        engine = make_engine(settings.database_path)
+        app.state.services = Services(
+            settings=settings,
+            sessions=make_sessionmaker(engine),
+            jellyfin=jellyfin or JellyfinClient(settings.jellyfin_url, settings.jellyfin_api_key),
+            tmdb=tmdb or TmdbClient(settings.tmdb_url, settings.tmdb_image_url),
+            torznab=torznab or TorznabClient(settings.source_timeout_seconds),
+        )
+        try:
+            yield
+        finally:
+            await engine.dispose()
+
+    app = FastAPI(title="Sala-server", version=__version__, lifespan=lifespan)
+
+    @app.exception_handler(HTTPException)
+    async def _errors(_request, exc: HTTPException) -> JSONResponse:
+        detail = exc.detail if isinstance(exc.detail, dict) else {"code": "error", "message": str(exc.detail)}
+        return JSONResponse(status_code=exc.status_code, content={"error": detail})
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(_request, exc: RequestValidationError) -> JSONResponse:
+        first = exc.errors()[0] if exc.errors() else {}
+        message = str(first.get("msg", "Dati non validi")).removeprefix("Value error, ")
+        return JSONResponse(status_code=422, content={"error": {"code": "invalid", "message": message}})
+
+    for module in (auth, settings_routes, catalog):
+        app.include_router(module.router, prefix="/api/v1")
+    return app
+
+
+def main() -> None:
+    import uvicorn
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    settings = Settings()
+    uvicorn.run(create_app(settings), host="0.0.0.0", port=settings.port, proxy_headers=True)

@@ -1,0 +1,24 @@
+# Sala-server accanto a un Jellyfin che hai già.
+# Cambia i percorsi a sinistra dei due punti e la chiave di Jellyfin, poi: docker compose up -d
+services:
+  sala-server:
+    image: ghcr.io/paluello/sala-server:latest
+    container_name: sala-server
+    restart: unless-stopped
+    # Su alcuni NAS (per esempio UGOS) la rete di default di compose non pubblica le porte:
+    # in quel caso togli il commento alla riga sotto.
+    # network_mode: bridge
+    user: "${PUID:-1000}:${PGID:-1000}"  # il proprietario della cartella dei film
+    ports:
+      - "8585:8585"
+    environment:
+      # L'indirizzo di Jellyfin visto dal container (IP del NAS e porta di Jellyfin).
+      SALA_JELLYFIN_URL: "http://192.168.1.10:8096"
+      # Jellyfin › Pannello di controllo › Chiavi API › nuova chiave "Sala-server".
+      SALA_JELLYFIN_API_KEY: ""
+      TZ: "Europe/Rome"
+    volumes:
+      - ./data:/data
+      # UNA sola cartella: la stessa che Jellyfin usa per i film. I download finiscono nella
+      # sottocartella nascosta .sala-download, così il film finito è un collegamento e non una copia.
+      - /percorso/dei/film:/films

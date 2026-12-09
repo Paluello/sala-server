@@ -1,0 +1,60 @@
+"""FastAPI dependencies: services, database session, signed-in user."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import Annotated
+
+from fastapi import Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from sala_server.models import User, utcnow
+from sala_server.security import InvalidToken, read_token
+from sala_server.services import Services
+
+bearer = HTTPBearer(auto_error=False)
+
+
+def api_error(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code, "message": message})
+
+
+def get_services(request: Request) -> Services:
+    return request.app.state.services
+
+
+async def get_session(services: Annotated[Services, Depends(get_services)]) -> AsyncIterator[AsyncSession]:
+    async with services.sessions() as session:
+        yield session
+
+
+async def current_user(
+    services: Annotated[Services, Depends(get_services)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> User:
+    if credentials is None:
+        raise api_error(401, "not_signed_in", "Accedi prima")
+    try:
+        user_id = read_token(credentials.credentials, services.settings.signing_key)
+    except InvalidToken as error:
+        raise api_error(401, "invalid_token", "La sessione è scaduta, accedi di nuovo") from error
+    user = await session.get(User, user_id)
+    if user is None:
+        raise api_error(401, "invalid_token", "La sessione è scaduta, accedi di nuovo")
+    user.last_seen = utcnow()
+    await session.commit()
+    return user
+
+
+async def admin_user(user: Annotated[User, Depends(current_user)]) -> User:
+    if not user.is_admin:
+        raise api_error(403, "admin_only", "Solo chi amministra Jellyfin può cambiare le impostazioni")
+    return user
+
+
+ServicesDep = Annotated[Services, Depends(get_services)]
+SessionDep = Annotated[AsyncSession, Depends(get_session)]
+UserDep = Annotated[User, Depends(current_user)]
+AdminDep = Annotated[User, Depends(admin_user)]

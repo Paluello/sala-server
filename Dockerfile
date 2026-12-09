@@ -1,0 +1,16 @@
+FROM python:3.13-slim
+
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
+COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
+
+WORKDIR /app
+COPY pyproject.toml uv.lock README.md LICENSE ./
+RUN uv sync --frozen --no-dev --no-install-project
+COPY src ./src
+RUN uv sync --frozen --no-dev
+
+# Runs as the user given by PUID/PGID in docker-compose (the owner of the films folder).
+ENV PATH="/app/.venv/bin:$PATH" SALA_DATA_DIR=/data SALA_MOVIES_DIR=/films SALA_DOWNLOADS_DIR=/films/.sala-download
+EXPOSE 8585
+HEALTHCHECK --interval=60s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8585/api/v1/health')"
+CMD ["sala-server"]

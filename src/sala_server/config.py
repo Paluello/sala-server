@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     # path Jellyfin gives back can be found here. Empty = the same path as SALA_MOVIES_DIR.
     jellyfin_movies_path: str = ""
 
+    # The settings page (plain files). In the image it sits at /app/web; from a checkout, next to src/.
+    web_dir: Path = Path(__file__).resolve().parents[2] / "web"
+
     torrent_port: int = 6881
     trash_days: int = 30
     worker_interval_seconds: float = 3.0

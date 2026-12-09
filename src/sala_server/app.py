@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from sala_server import __version__
 from sala_server.clients.jellyfin import JellyfinClient
@@ -90,6 +91,8 @@ def create_app(
 
     for module in (auth, settings_routes, catalog, requests):
         app.include_router(module.router, prefix="/api/v1")
+    if settings.web_dir.is_dir():
+        app.mount("/", StaticFiles(directory=settings.web_dir, html=True), name="web")
     return app
 
 

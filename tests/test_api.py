@@ -136,3 +136,21 @@ async def test_copies_without_sources(ctx):
     r = await ctx.client.get("/api/v1/movies/603/copies", headers=admin)
     assert r.status_code == 409
     assert r.json()["error"]["code"] == "no_sources"
+
+
+async def test_settings_page_is_served(ctx):
+    page = await ctx.client.get("/")
+    assert page.status_code == 200
+    assert "Sala-server" in page.text
+    assert (await ctx.client.get("/app.js")).status_code == 200
+
+
+async def test_events_accept_token_in_query(ctx):
+    from sala_server.deps import stream_user
+
+    headers = await ctx.login()
+    token = headers["Authorization"].split()[1]
+    services = ctx.app.state.services
+    async with services.sessions() as session:
+        user = await stream_user(services, session, None, token)
+    assert user.id == "u-mattia"

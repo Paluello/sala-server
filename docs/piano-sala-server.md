@@ -32,10 +32,11 @@ Segue il [progetto](progetto/2026-12-05-sala-design.md). Ogni passo è una PR co
 - Eventi in tempo reale (SSE) per le app.
 - Dopo un riavvio i download e le condivisioni ripartono da soli (libtorrent ricontrolla i pezzi già presenti).
 
-## Passo 3: pagina web e 1.0
+## Passo 3: pagina web (0.3.0, fatto) e 1.0
 - Pagina di configurazione (primo avvio con le lingue, Jellyfin, TMDB, fonti, limiti, VPN) e ricerca semplice
   per chiedere film finché l'app non c'è. Stile come le app: nero, font di sistema, azzurro.
-- VPN facoltativa: compose d'esempio con un container VPN e blocco dei download se cade.
+- Pagina in `web/`, file semplici senza build, servita dal server; eventi con `?token=` perché EventSource non manda intestazioni.
+- Per la 1.0 resta la VPN facoltativa: compose d'esempio con un container VPN e blocco dei download se cade.
 - Pagina Informazioni con l'attribuzione TMDB.
 
 ## Fase 0 in parallelo: prova dei player

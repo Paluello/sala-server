@@ -12,7 +12,7 @@ from sqlalchemy import select, true
 from sse_starlette.sse import EventSourceResponse
 
 from sala_server.clients.jellyfin import JellyfinError
-from sala_server.deps import ServicesDep, SessionDep, UserDep, WorkerDep, api_error
+from sala_server.deps import ServicesDep, SessionDep, StreamUserDep, UserDep, WorkerDep, api_error
 from sala_server.models import Request, RequestState, User
 from sala_server.routes.catalog import _movie
 from sala_server.serialize import request_json
@@ -130,7 +130,7 @@ async def retry_request(request_id: int, session: SessionDep, user: UserDep, wor
 
 
 @router.get("/events")
-async def events(http: HttpRequest, user: UserDep, worker: WorkerDep) -> EventSourceResponse:
+async def events(http: HttpRequest, user: StreamUserDep, worker: WorkerDep) -> EventSourceResponse:
     """Server-Sent Events: "request" with the request's JSON every time it changes."""
     subscriber = worker.events.subscribe(user.id, user.is_admin)
 

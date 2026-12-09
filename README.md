@@ -4,10 +4,10 @@ Sala-server è il compagno facoltativo dell'app **Sala**, un client di Jellyfin 
 Quando l'app è collegata a Sala-server compaiono le richieste: cerchi un film, il server trova chi lo
 condivide, lo riceve, lo sistema nella cartella dei film come vuole Jellyfin e aggiorna la libreria.
 
-> Stato: versione 0.2, si usa dall'API. Accesso con Jellyfin, preferenze del primo avvio, catalogo TMDB,
+> Stato: versione 0.3, con la pagina web su `http://IP-del-NAS:8585`. Accesso con Jellyfin, preferenze del primo avvio, catalogo TMDB,
 > controllo "ce l'ho già", fonti Torznab, scelta della copia spiegata, download con il motore BitTorrent
-> incorporato (libtorrent), sistemazione nella cartella dei film e aggiornamento di Jellyfin. La pagina web di
-> configurazione arriva con la 1.0. Il progetto completo è in [docs/progetto](docs/progetto).
+> incorporato (libtorrent), sistemazione nella cartella dei film e aggiornamento di Jellyfin. Manca la VPN
+> facoltativa, che arriva con la 1.0. Il progetto completo è in [docs/progetto](docs/progetto).
 
 ## Cosa serve
 
@@ -26,14 +26,9 @@ cp docker-compose.yml /percorso/sala-server/
 docker compose up -d
 ```
 
-Poi, da amministratore Jellyfin:
-
-1. `PUT /api/v1/settings/preferences` con le lingue dell'audio in ordine (per esempio `["it"]`) e se va bene
-   anche la lingua originale del film. Finché non lo fai, `/api/v1/health` risponde `"setupNeeded": true`.
-2. `PUT /api/v1/settings/tmdb` con la tua chiave TMDB.
-3. `POST /api/v1/sources` con nome, indirizzo Torznab e chiave.
-
-La pagina web di configurazione arriva con la versione 1.0. Intanto l'API è documentata su `/docs`.
+Poi apri `http://IP-del-NAS:8585` ed entra con un account amministratore di Jellyfin. Il primo avvio chiede tre
+cose: le lingue dell'audio in ordine (e se va bene anche la lingua originale del film), la chiave TMDB e la prima
+fonte. Dopo puoi cercare un film, chiederlo e seguirlo in "I miei film". L'API è documentata su `/docs`.
 
 ## API (v1)
 

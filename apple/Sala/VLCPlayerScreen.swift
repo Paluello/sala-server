@@ -27,6 +27,8 @@ final class VLCController {
 
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var lastReport = Date.distantPast
+    @ObservationIgnored private var lastTimeMs: Int32 = -1
+    @ObservationIgnored private var stalledTicks = 0
     @ObservationIgnored private let reporter: PlaybackReporter
     @ObservationIgnored private let fallbackLength: Double
 
@@ -90,11 +92,19 @@ final class VLCController {
     private func tick() {
         let state = player.state
         isPlaying = player.isPlaying
-        isBuffering = state == .buffering || state == .opening
         if state == .error { failed = true }
         if state == .ended { ended = true }
-        let ms = Double(player.time.intValue)
-        if ms > 0 { time = ms / 1000 }
+        // VLCKit reports "buffering" all the time, even while the picture moves:
+        // show the spinner only when the clock has not moved for a second while playing.
+        let current = player.time.intValue
+        if current != lastTimeMs {
+            lastTimeMs = current
+            stalledTicks = 0
+            if current > 0 { time = Double(current) / 1000 }
+        } else if player.isPlaying || state == .opening || state == .buffering {
+            stalledTicks += 1
+        }
+        isBuffering = (lastTimeMs <= 0 && !failed) || stalledTicks >= 2
         if let mediaLength = player.media?.length.intValue, mediaLength > 0 {
             length = Double(mediaLength) / 1000
         } else if length == 0 {
@@ -125,6 +135,8 @@ struct VLCVideoView: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.backgroundColor = .black
+        // VLC adds its own subviews here: keep touches for the SwiftUI layer above.
+        view.isUserInteractionEnabled = false
         controller.attach(to: view)
         return view
     }
@@ -150,11 +162,16 @@ struct VLCPlayerScreen: View {
             Color.black.ignoresSafeArea()
             VLCVideoView(controller: controller)
                 .ignoresSafeArea()
+                .allowsHitTesting(false)
+
+            // A clear layer above the picture catches the taps that show and hide the controls.
+            Color.clear
                 .contentShape(.rect)
+                .ignoresSafeArea()
                 .onTapGesture { toggleControls() }
 
             if controller.isBuffering && !controller.failed {
-                ProgressView().controlSize(.large).tint(.white)
+                ProgressView().controlSize(.large).tint(.white).allowsHitTesting(false)
             }
             if controller.failed {
                 ContentUnavailableView("Non riesco ad aprire il file", systemImage: "exclamationmark.triangle",
@@ -175,7 +192,8 @@ struct VLCPlayerScreen: View {
         ZStack {
             LinearGradient(colors: [.black.opacity(0.7), .clear, .clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
-                .allowsHitTesting(false)
+                .contentShape(.rect)
+                .onTapGesture { toggleControls() }
 
             VStack {
                 HStack(spacing: 18) {

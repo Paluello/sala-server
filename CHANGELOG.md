@@ -1,6 +1,6 @@
 # Novità di Sala-server
 
-## 1.2.0
+## 1.3.0
 
 Novità
 - Serie TV. Cerca trova film e serie insieme; la scheda della serie mostra le stagioni con quanti episodi hai già in Jellyfin, e aprendo una stagione ogni episodio (in Jellyfin, in arrivo, manca, non ancora uscito).

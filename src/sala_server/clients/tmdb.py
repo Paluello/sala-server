@@ -76,6 +76,11 @@ class TmdbClient:
         )
         return [self._summary(item) for item in data.get("results", [])]
 
+    async def trending(self, key: str, language: str) -> list[dict[str, Any]]:
+        """The films most watched this week on TMDB: what the home page shows before anyone searches."""
+        data = await self._get(key, "/trending/movie/week", {"language": language})
+        return [self._summary(item) for item in data.get("results", [])]
+
     async def movie(self, key: str, tmdb_id: int, language: str) -> dict[str, Any]:
         data = await self._get(key, f"/movie/{tmdb_id}", {"language": language, "append_to_response": "external_ids"})
         movie = self._summary(data)

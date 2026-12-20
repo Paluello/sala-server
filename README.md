@@ -4,7 +4,7 @@ Sala-server è il compagno facoltativo dell'app **Sala**, un client di Jellyfin 
 Quando l'app è collegata a Sala-server compaiono le richieste: cerchi un film, il server trova chi lo
 condivide, lo riceve, lo sistema nella cartella dei film come vuole Jellyfin e aggiorna la libreria.
 
-> Stato: versione 1.0, con la pagina web su `http://IP-del-NAS:8585`. Accesso con Jellyfin, preferenze del primo avvio, catalogo TMDB,
+> Stato: versione 1.1, con la pagina web su `http://IP-del-NAS:8585`. Accesso con Jellyfin, preferenze del primo avvio, catalogo TMDB,
 > controllo "ce l'ho già", fonti Torznab, scelta della copia spiegata, download con il motore BitTorrent
 > incorporato (libtorrent), sistemazione nella cartella dei film e aggiornamento di Jellyfin. VPN facoltativa
 > con pausa dei download se cade. Il progetto completo è in [docs/progetto](docs/progetto).

@@ -29,7 +29,7 @@ MOVIE = {
     "originalLanguage": "en",
     "overview": "Un hacker scopre la verità.",
     "posterUrl": "https://img/w500/p.jpg",
-    "backdropUrl": None,
+    "backdropUrl": "https://img/w1280/b.jpg",
     "imdbId": "tt0133093",
     "runtimeMinutes": 136,
     "genres": ["Azione"],
@@ -81,6 +81,12 @@ class FakeTmdb:
             raise CatalogNotConfigured()
         self.languages.append(language)
         return [{k: MOVIE[k] for k in ("tmdbId", "title", "originalTitle", "year", "originalLanguage", "posterUrl")}]
+
+    async def trending(self, key: str, language: str) -> list[dict[str, Any]]:
+        if key != self.VALID:
+            raise CatalogNotConfigured()
+        self.languages.append(language)
+        return [{k: MOVIE[k] for k in ("tmdbId", "title", "originalTitle", "year", "posterUrl", "backdropUrl")}]
 
     async def movie(self, key: str, tmdb_id: int, language: str) -> dict[str, Any]:
         if key != self.VALID:

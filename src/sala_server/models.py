@@ -93,6 +93,7 @@ class Request(Base):
     year: Mapped[int | None] = mapped_column(Integer)
     original_language: Mapped[str | None] = mapped_column(String(10))
     poster_url: Mapped[str | None] = mapped_column(Text)
+    backdrop_url: Mapped[str | None] = mapped_column(Text)
     # A better copy of a film already in Jellyfin: the old file goes to the trash when the new one is in.
     replaces_path: Mapped[str | None] = mapped_column(Text)
 

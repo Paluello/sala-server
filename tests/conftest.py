@@ -10,7 +10,7 @@ import pytest
 from asgi_lifespan import LifespanManager
 
 from sala_server.app import create_app
-from sala_server.clients.jellyfin import InvalidCredentials, JellyfinUser, LibraryMovie
+from sala_server.clients.jellyfin import InvalidCredentials, JellyfinUser, LibraryEpisode, LibraryMovie, LibrarySeries
 from sala_server.clients.tmdb import CatalogNotConfigured, NotFound
 from sala_server.clients.torznab import SourceConfig, SourceError
 from sala_server.config import Settings
@@ -35,6 +35,46 @@ MOVIE = {
     "genres": ["Azione"],
 }
 
+SHOW = {
+    "kind": "tv",
+    "tmdbId": 95396,
+    "title": "Scissione",
+    "originalTitle": "Severance",
+    "year": 2022,
+    "originalLanguage": "en",
+    "overview": "Ricordi separati tra lavoro e vita.",
+    "posterUrl": "https://img/w500/s.jpg",
+    "backdropUrl": "https://img/w1280/sb.jpg",
+    "imdbId": "tt11280740",
+    "tvdbId": 371980,
+    "status": "Returning Series",
+    "inProduction": True,
+    "genres": ["Dramma"],
+    "seasons": [
+        {"season": 0, "name": "Speciali", "episodeCount": 1, "airDate": "2022-01-01", "posterUrl": None},
+        {"season": 1, "name": "Stagione 1", "episodeCount": 9, "airDate": "2022-02-18", "posterUrl": None},
+        {"season": 2, "name": "Stagione 2", "episodeCount": 10, "airDate": "2025-01-17", "posterUrl": None},
+        {"season": 3, "name": "Stagione 3", "episodeCount": 10, "airDate": "2099-01-01", "posterUrl": None},
+    ],
+}
+
+
+def season_episodes(season: int) -> list[dict[str, Any]]:
+    count = {0: 1, 1: 9, 2: 10, 3: 10}[season]
+    year = {0: 2022, 1: 2022, 2: 2025, 3: 2099}[season]
+    return [
+        {
+            "episode": n,
+            "title": f"Episodio {n}",
+            # Season 2: the last episode is not out yet.
+            "airDate": None if (season == 2 and n == 10) else f"{year}-03-{n:02d}",
+            "overview": "",
+            "stillUrl": None,
+            "runtimeMinutes": 50,
+        }
+        for n in range(1, count + 1)
+    ]
+
 
 class FakeJellyfin:
     def __init__(self) -> None:
@@ -46,6 +86,18 @@ class FakeJellyfin:
         self.up = True
         self.refresh_calls = 0
         self.refresh_fails = False
+        self.series: list[LibrarySeries] = []
+        self.episodes: list[LibraryEpisode] = []
+        self.series_refresh_calls = 0
+
+    async def refresh_series(self) -> None:
+        self.series_refresh_calls += 1
+
+    async def find_series(self, tmdb_id, tvdb_id, imdb_id, titles, year):
+        return next((s for s in self.series if s.tmdb_id == str(tmdb_id)), None)
+
+    async def series_episodes(self, series_id: str):
+        return list(self.episodes)
 
     async def refresh_movies(self) -> None:
         self.refresh_calls += 1
@@ -88,6 +140,28 @@ class FakeTmdb:
         self.languages.append(language)
         return [{k: MOVIE[k] for k in ("tmdbId", "title", "originalTitle", "year", "posterUrl", "backdropUrl")}]
 
+    async def search_tv(self, key: str, query: str, language: str, page: int = 1) -> list[dict[str, Any]]:
+        return [{k: SHOW[k] for k in ("kind", "tmdbId", "title", "originalTitle", "year", "posterUrl")}]
+
+    async def search_all(self, key: str, query: str, language: str, page: int = 1) -> list[dict[str, Any]]:
+        films = [{"kind": "movie", **m} for m in await self.search(key, query, language, page)]
+        return films + await self.search_tv(key, query, language, page)
+
+    async def trending_tv(self, key: str, language: str) -> list[dict[str, Any]]:
+        return await self.search_tv(key, "", language)
+
+    async def tv(self, key: str, tmdb_id: int, language: str) -> dict[str, Any]:
+        if key != self.VALID:
+            raise CatalogNotConfigured()
+        if tmdb_id != SHOW["tmdbId"]:
+            raise NotFound(str(tmdb_id))
+        return {**SHOW, "seasons": [dict(s) for s in SHOW["seasons"]]}
+
+    async def season(self, key: str, tmdb_id: int, season: int, language: str) -> list[dict[str, Any]]:
+        if tmdb_id != SHOW["tmdbId"] or season not in (0, 1, 2, 3):
+            raise NotFound(str(tmdb_id))
+        return season_episodes(season)
+
     async def movie(self, key: str, tmdb_id: int, language: str) -> dict[str, Any]:
         if key != self.VALID:
             raise CatalogNotConfigured()
@@ -99,6 +173,7 @@ class FakeTmdb:
 class FakeTorznab:
     def __init__(self) -> None:
         self.copies: list[Copy] = []
+        self.season_queries: list[dict[str, Any]] = []
         self.failing: set[str] = set()
         self.queries: list[dict[str, Any]] = []
 
@@ -111,6 +186,10 @@ class FakeTorznab:
         errors = {s.name: "La fonte non risponde" for s in sources if s.name in self.failing}
         return list(self.copies), errors
 
+    async def search_all_seasons(self, sources, *, tvdb_id, imdb_id, title, season, episodes=None):
+        self.season_queries.append({"tvdb_id": tvdb_id, "title": title, "season": season, "episodes": episodes})
+        return list(self.copies), {}
+
 
 class FakeEngine:
     def __init__(self) -> None:
@@ -121,6 +200,7 @@ class FakeEngine:
         self.bad_links: set[str] = set()
         self.limits: tuple[int, int] | None = None
         self.paused = False
+        self.wanted: dict[str, set[str]] = {}
 
     async def add(self, link: str, save_path: Path) -> str:
         if link in self.bad_links:
@@ -137,6 +217,9 @@ class FakeEngine:
     async def remove(self, infohash: str, delete_files: bool) -> None:
         self.removed.append((infohash, delete_files))
         self.torrents.pop(infohash, None)
+
+    async def set_wanted_files(self, infohash: str, paths: set[str]) -> None:
+        self.wanted[infohash] = set(paths)
 
     async def set_limits(self, download_kbps: int, upload_kbps: int) -> None:
         self.limits = (download_kbps, upload_kbps)
@@ -168,7 +251,10 @@ class FakeEngine:
         status = self.torrents[infohash]
         status.progress, status.state = 1.0, "seeding"
         if write:
+            wanted = self.wanted.get(infohash)
             for f in status.files:
+                if wanted is not None and f.path not in wanted:
+                    continue
                 path = self.paths[infohash] / f.path
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b"x" * 16)
@@ -202,9 +288,11 @@ def copy(title: str, gb: float = 10, seeders: int = 50, infohash: str | None = N
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
+    (tmp_path / "series").mkdir()
     return Settings(
         data_dir=tmp_path / "data",
         movies_dir=tmp_path / "movies",
+        series_dir=tmp_path / "series",
         downloads_dir=tmp_path / "downloads",
         secret_key="test-secret-that-is-long-enough-for-hs256",
         jellyfin_api_key="key",

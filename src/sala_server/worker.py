@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sala_server.clients.torznab import SourceError
 from sala_server.engine import EngineError, TorrentEngine, TorrentStatus
 from sala_server.events import EventBroker
-from sala_server.models import Copy, CopyStatus, Request, RequestState, Source, utcnow
+from sala_server.models import Copy, CopyStatus, EpisodeState, Request, RequestState, Source, utcnow
 from sala_server.naming import (
     BadCopy,
     TorrentFile,
@@ -33,6 +33,7 @@ from sala_server.preferences import Preferences, load_preferences
 from sala_server.release import LANGUAGE_TOKENS
 from sala_server.scoring import language_name, rank_copies
 from sala_server.services import Services
+from sala_server.worker_series import SeasonSteps
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ def _source_config(source: Source):
     return source_config(source)
 
 
-class Worker:
+class Worker(SeasonSteps):
     def __init__(
         self, services: Services, engine: TorrentEngine, events: EventBroker, clock: Callable[[], datetime] = utcnow
     ) -> None:
@@ -148,7 +149,10 @@ class Worker:
     async def _step(self, session, request: Request, prefs: Preferences) -> None:
         state = request.state
         if state == RequestState.QUEUED:
-            await self._search(session, request, prefs)
+            if request.is_season:
+                await self._search_season(session, request, prefs)
+            else:
+                await self._search(session, request, prefs)
         elif state == RequestState.DOWNLOADING:
             if self.vpn_down:
                 request.message = "La VPN è spenta: download in pausa"
@@ -157,9 +161,9 @@ class Worker:
                 return
             await self._download(session, request, prefs)
         elif state == RequestState.IMPORTING:
-            await self._import(request)
+            await (self._import_season(request) if request.is_season else self._import(request))
         elif state == RequestState.REFRESHING:
-            await self._refresh(request)
+            await (self._refresh_season(request) if request.is_season else self._refresh(request))
         if (
             request.seeding
             and not self.vpn_down
@@ -236,6 +240,8 @@ class Worker:
         request.last_progress_at = self.clock()
 
     def _download_dir(self, request: Request) -> Path:
+        if request.is_season:
+            return self.services.settings.series_downloads_dir / f"r{request.id}"
         return self.services.settings.downloads_dir / f"r{request.id}"
 
     async def _active_downloads(self, session) -> int:
@@ -273,13 +279,16 @@ class Worker:
             return
         if status.has_metadata:
             try:
-                pick_film_file(status.files)
-                if suspicious(status.files):
-                    raise BadCopy("Contiene programmi accanto al film")
+                if request.is_season:
+                    request.size_bytes = await self._select_season_files(request, copy, status.files)
+                else:
+                    pick_film_file(status.files)
+                    if suspicious(status.files):
+                        raise BadCopy("Contiene programmi accanto al film")
+                    request.size_bytes = status.total_bytes or request.size_bytes
             except BadCopy as error:
                 await self._next_copy(request, copy, str(error))
                 return
-            request.size_bytes = status.total_bytes or request.size_bytes
 
         now = self.clock()
         if status.progress > request.progress + 0.0005:
@@ -312,10 +321,19 @@ class Worker:
         if request.infohash:
             await self.engine.remove(request.infohash, delete_files=True)
             request.infohash = None
-        candidate = next((c for c in request.copies if c.status == CopyStatus.NEW and c.auto_ok), None)
+        if request.is_season:
+            candidate = self._next_season_copy(request)
+        else:
+            candidate = next((c for c in request.copies if c.status == CopyStatus.NEW and c.auto_ok), None)
         if candidate is not None:
             self._choose(request, candidate)
             request.message = f"{reason}: provo un'altra copia"
+            return
+        if request.is_season and any(e.state == EpisodeState.READY for e in request.episodes):
+            # Some episodes are in already: finish with those, the others are listed as missing.
+            request.copy_id = None
+            request.state = RequestState.REFRESHING
+            request.message = reason
             return
         if any(c.status == CopyStatus.NEW for c in request.copies):
             request.state = RequestState.NEEDS_PICK
@@ -429,7 +447,9 @@ class Worker:
         if status is not None and status.ratio < prefs.seed_ratio and hours < prefs.seed_hours:
             return
         copy = self._current_copy(request)
-        if status is None and request.infohash and copy and hours < prefs.seed_hours:
+        # A season is not added again after a restart: until its files were chosen again it would start
+        # receiving the whole pack.
+        if status is None and request.infohash and copy and hours < prefs.seed_hours and not request.is_season:
             # The server restarted while sharing: add it again, libtorrent rechecks the files and goes on.
             try:
                 await self.engine.add(copy.link, self._download_dir(request))
@@ -484,8 +504,17 @@ class Worker:
 
     async def retry(self, session, request: Request) -> None:
         async with self._lock:
-            if request.state not in (RequestState.FAILED, RequestState.CANCELLED):
+            missing = [e for e in request.episodes if e.state == EpisodeState.MISSING]
+            retryable = request.state in (RequestState.FAILED, RequestState.CANCELLED) or (
+                request.state == RequestState.READY and missing
+            )
+            if not retryable:
                 raise ActionError("wrong_state", "Si può riprovare solo una richiesta non riuscita")
+            for episode in missing:
+                episode.state = EpisodeState.WANTED
+            if request.seeding and request.infohash:
+                await self.engine.remove(request.infohash, delete_files=True)
+                request.seeding, request.infohash = False, None
             request.state = RequestState.QUEUED
             request.message = None
             request.finished_at = None

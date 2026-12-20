@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Query
 from sqlalchemy import select
@@ -51,23 +51,38 @@ async def _movie(services: ServicesDep, session: SessionDep, tmdb_id: int) -> tu
 
 @router.get("/catalog/search")
 async def search(
-    services: ServicesDep, session: SessionDep, _user: UserDep, q: str = Query(min_length=1, max_length=200)
+    services: ServicesDep,
+    session: SessionDep,
+    _user: UserDep,
+    q: str = Query(min_length=1, max_length=200),
+    kind: Literal["movie", "tv", "all"] = "movie",
 ) -> dict:
+    """Films (the default, as for the apps written before series), series, or both together."""
     key = await _key(services, session)
     prefs = await load_preferences(session)
     try:
-        results = await services.tmdb.search(key, q, prefs.catalog_language)
+        if kind == "tv":
+            results = await services.tmdb.search_tv(key, q, prefs.catalog_language)
+        elif kind == "all":
+            results = await services.tmdb.search_all(key, q, prefs.catalog_language)
+        else:
+            results = await services.tmdb.search(key, q, prefs.catalog_language)
     except (CatalogNotConfigured, CatalogUnavailable) as error:
         raise _catalog_error(error) from error
     return {"results": results}
 
 
 @router.get("/catalog/trending")
-async def trending(services: ServicesDep, session: SessionDep, _user: UserDep) -> dict:
+async def trending(
+    services: ServicesDep, session: SessionDep, _user: UserDep, kind: Literal["movie", "tv"] = "movie"
+) -> dict:
     key = await _key(services, session)
     prefs = await load_preferences(session)
     try:
-        results = await services.tmdb.trending(key, prefs.catalog_language)
+        if kind == "tv":
+            results = await services.tmdb.trending_tv(key, prefs.catalog_language)
+        else:
+            results = await services.tmdb.trending(key, prefs.catalog_language)
     except (CatalogNotConfigured, CatalogUnavailable) as error:
         raise _catalog_error(error) from error
     return {"results": results}

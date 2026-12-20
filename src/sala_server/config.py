@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     movies_dir: Path = Path("/films")
     downloads_dir: Path = Path("/films/.sala-download")
     data_dir: Path = Path("/data")
+    # The series library, with its own hidden downloads folder for the same reason. Series are
+    # offered only when this folder is mounted.
+    series_dir: Path = Path("/series")
 
     # Can also be set from the settings page; the page wins when both are set.
     tmdb_api_key: str = ""
@@ -44,6 +47,8 @@ class Settings(BaseSettings):
     # Where Jellyfin sees the films folder inside its own container (for example /media/film), so a
     # path Jellyfin gives back can be found here. Empty = the same path as SALA_MOVIES_DIR.
     jellyfin_movies_path: str = ""
+    # The same for the series folder (for example /media/serie).
+    jellyfin_series_path: str = ""
 
     # The settings page (plain files). In the image it sits at /app/web; from a checkout, next to src/.
     web_dir: Path = Path(__file__).resolve().parents[2] / "web"
@@ -64,18 +69,24 @@ class Settings(BaseSettings):
         return self.movies_dir / ".sala-cestino"
 
     @property
+    def series_downloads_dir(self) -> Path:
+        return self.series_dir / ".sala-download"
+
+    @property
+    def series_enabled(self) -> bool:
+        return self.series_dir.is_dir()
+
+    @property
     def torrent_state_dir(self) -> Path:
         return self.data_dir / "torrents"
 
     def local_movie_path(self, jellyfin_path: str | None) -> Path | None:
         """A file path as Jellyfin reports it, translated to this container's films folder."""
-        if not jellyfin_path:
-            return None
-        prefix = self.jellyfin_movies_path.rstrip("/")
-        if prefix and (jellyfin_path == prefix or jellyfin_path.startswith(prefix + "/")):
-            return self.movies_dir / jellyfin_path[len(prefix) :].lstrip("/")
-        path = Path(jellyfin_path)
-        return path if path.is_relative_to(self.movies_dir) else None
+        return _translate(jellyfin_path, self.jellyfin_movies_path, self.movies_dir)
+
+    def local_series_path(self, jellyfin_path: str | None) -> Path | None:
+        """A series folder or episode path as Jellyfin reports it, translated to this container's series folder."""
+        return _translate(jellyfin_path, self.jellyfin_series_path, self.series_dir)
 
     @cached_property
     def signing_key(self) -> str:
@@ -90,3 +101,13 @@ class Settings(BaseSettings):
         path.write_text(key)
         path.chmod(0o600)
         return key
+
+
+def _translate(jellyfin_path: str | None, jellyfin_prefix: str, local_dir: Path) -> Path | None:
+    if not jellyfin_path:
+        return None
+    prefix = jellyfin_prefix.rstrip("/")
+    if prefix and (jellyfin_path == prefix or jellyfin_path.startswith(prefix + "/")):
+        return local_dir / jellyfin_path[len(prefix) :].lstrip("/")
+    path = Path(jellyfin_path)
+    return path if path.is_relative_to(local_dir) else None

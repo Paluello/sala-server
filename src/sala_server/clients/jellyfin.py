@@ -39,6 +39,29 @@ class LibraryMovie:
     width: int | None = None
 
 
+@dataclass(frozen=True)
+class LibrarySeries:
+    id: str
+    name: str
+    year: int | None
+    tmdb_id: str | None
+    tvdb_id: str | None
+    imdb_id: str | None
+    path: str | None
+
+
+@dataclass(frozen=True)
+class LibraryEpisode:
+    season: int
+    episode: int
+    episode_end: int | None
+    path: str | None
+
+    @property
+    def numbers(self) -> range:
+        return range(self.episode, (self.episode_end or self.episode) + 1)
+
+
 def loose(text: str) -> str:
     return "".join(c for c in (text or "").casefold() if c.isalnum())
 
@@ -92,15 +115,25 @@ class JellyfinClient:
         self._check(response)
         return self._user(response.json())
 
-    async def movie_library_ids(self) -> list[str]:
+    async def library_ids(self, collection_type: str) -> list[str]:
         response = await self._request("GET", "/Library/VirtualFolders", token=self.api_key)
         if response.status_code != 200:
             return []
-        return [f["ItemId"] for f in response.json() if f.get("CollectionType") == "movies" and f.get("ItemId")]
+        return [f["ItemId"] for f in response.json() if f.get("CollectionType") == collection_type and f.get("ItemId")]
+
+    async def movie_library_ids(self) -> list[str]:
+        return await self.library_ids("movies")
 
     async def refresh_movies(self) -> None:
         """Scans only the film libraries (a full scan also walks music and series and can take an hour)."""
-        ids = await self.movie_library_ids()
+        await self._refresh("movies")
+
+    async def refresh_series(self) -> None:
+        """Scans only the series libraries."""
+        await self._refresh("tvshows")
+
+    async def _refresh(self, collection_type: str) -> None:
+        ids = await self.library_ids(collection_type)
         if not ids:
             response = await self._request("POST", "/Library/Refresh", token=self.api_key)
             if response.status_code >= 400:
@@ -170,3 +203,83 @@ class JellyfinClient:
             if loose(movie.name) in wanted and (year is None or movie.year is None or abs(movie.year - year) <= 1):
                 return movie
         return None
+
+    # -- series ----------------------------------------------------------------------------------
+
+    async def search_series(self, term: str, limit: int = 30) -> list[LibrarySeries]:
+        if not self.api_key or not term.strip():
+            return []
+        response = await self._request(
+            "GET",
+            "/Items",
+            token=self.api_key,
+            params={
+                "IncludeItemTypes": "Series",
+                "Recursive": "true",
+                "SearchTerm": term,
+                "Limit": str(limit),
+                "Fields": "ProviderIds,Path",
+            },
+        )
+        if response.status_code >= 400:
+            return []
+        shows = []
+        for item in response.json().get("Items", []):
+            ids = {k.lower(): v for k, v in (item.get("ProviderIds") or {}).items()}
+            shows.append(
+                LibrarySeries(
+                    id=item["Id"],
+                    name=item.get("Name", ""),
+                    year=item.get("ProductionYear"),
+                    tmdb_id=ids.get("tmdb"),
+                    tvdb_id=ids.get("tvdb"),
+                    imdb_id=ids.get("imdb"),
+                    path=item.get("Path"),
+                )
+            )
+        return shows
+
+    async def find_series(
+        self, tmdb_id: int, tvdb_id: int | None, imdb_id: str | None, titles: list[str], year: int | None
+    ) -> LibrarySeries | None:
+        """The series in the library: by TMDB, TVDB or IMDb id first, then by title and year."""
+        candidates: dict[str, LibrarySeries] = {}
+        for title in dict.fromkeys(t for t in titles if t):
+            for show in await self.search_series(title):
+                candidates[show.id] = show
+        for show in candidates.values():
+            if (
+                show.tmdb_id == str(tmdb_id)
+                or (tvdb_id and show.tvdb_id == str(tvdb_id))
+                or (imdb_id and show.imdb_id == imdb_id)
+            ):
+                return show
+        wanted = {loose(t) for t in titles if t}
+        for show in candidates.values():
+            if loose(show.name) in wanted and (year is None or show.year is None or abs(show.year - year) <= 1):
+                return show
+        return None
+
+    async def series_episodes(self, series_id: str) -> list[LibraryEpisode]:
+        """The episodes that are really there as files (not the "missing" ones Jellyfin can list)."""
+        response = await self._request(
+            "GET",
+            f"/Shows/{series_id}/Episodes",
+            token=self.api_key,
+            params={"Fields": "Path", "IsMissing": "false"},
+        )
+        if response.status_code >= 400:
+            return []
+        episodes = []
+        for item in response.json().get("Items", []):
+            if item.get("LocationType") == "Virtual" or item.get("IndexNumber") is None:
+                continue
+            episodes.append(
+                LibraryEpisode(
+                    season=item.get("ParentIndexNumber") or 0,
+                    episode=item["IndexNumber"],
+                    episode_end=item.get("IndexNumberEnd"),
+                    path=item.get("Path"),
+                )
+            )
+        return episodes

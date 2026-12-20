@@ -81,12 +81,34 @@ class CopyStatus:
     FAILED = "failed"
 
 
+class RequestKind:
+    MOVIE = "movie"
+    SEASON = "season"
+
+
+class EpisodeState:
+    WANTED = "wanted"
+    READY = "ready"
+    # Nobody shares it now: the request finished without it.
+    MISSING = "missing"
+
+
 class Request(Base):
+    """A film, or one season of a series (all of it or some of its episodes)."""
+
     __tablename__ = "requests"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    kind: Mapped[str] = mapped_column(String(10), default=RequestKind.MOVIE, server_default=RequestKind.MOVIE)
     tmdb_id: Mapped[int] = mapped_column(Integer, index=True)
+    # Series only: the season asked for, and the series' ids and folder in the library if it is already there.
+    season: Mapped[int | None] = mapped_column(Integer)
+    tvdb_id: Mapped[int | None] = mapped_column(Integer)
+    series_path: Mapped[str | None] = mapped_column(Text)
+    # How many episodes the season has and how many seasons the series has, to judge the size of packs.
+    episode_total: Mapped[int | None] = mapped_column(Integer)
+    show_seasons: Mapped[int | None] = mapped_column(Integer)
     imdb_id: Mapped[str | None] = mapped_column(String(20))
     title: Mapped[str] = mapped_column(String(500))
     original_title: Mapped[str] = mapped_column(String(500), default="")
@@ -118,6 +140,29 @@ class Request(Base):
     copies: Mapped[list[Copy]] = relationship(
         back_populates="request", cascade="all, delete-orphan", order_by="Copy.rank", lazy="selectin"
     )
+    episodes: Mapped[list[Episode]] = relationship(
+        back_populates="request", cascade="all, delete-orphan", order_by="Episode.episode", lazy="selectin"
+    )
+
+    @property
+    def is_season(self) -> bool:
+        return self.kind == RequestKind.SEASON
+
+
+class Episode(Base):
+    """One episode a season request wants."""
+
+    __tablename__ = "episodes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[int] = mapped_column(ForeignKey("requests.id", ondelete="CASCADE"), index=True)
+    episode: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(Text, default="")
+    air_date: Mapped[str | None] = mapped_column(String(10))
+    state: Mapped[str] = mapped_column(String(20), default=EpisodeState.WANTED)
+    library_path: Mapped[str | None] = mapped_column(Text)
+
+    request: Mapped[Request] = relationship(back_populates="episodes")
 
 
 class Copy(Base):

@@ -1,3 +1,3 @@
-"""Sala-server: requests for the Sala film app."""
+"""Sala-server: requests for the Sala app: films and series."""
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sala_server.models import Copy, Request, RequestState
+from sala_server.models import Copy, EpisodeState, Request, RequestState
 
 
 def copy_row_json(copy: Copy, chosen_id: int | None) -> dict[str, Any]:
@@ -44,6 +44,23 @@ def request_json(request: Request, with_copies: bool = False) -> dict[str, Any]:
         "createdAt": request.created_at.isoformat() + "Z",
         "finishedAt": request.finished_at.isoformat() + "Z" if request.finished_at else None,
     }
+    data["kind"] = request.kind
+    if request.is_season:
+        states = [e.state for e in request.episodes]
+        data.update(
+            season=request.season,
+            label=f"Stagione {request.season}" if request.season else "Speciali",
+            episodeCount=len(states),
+            episodesReady=states.count(EpisodeState.READY),
+            episodesMissing=states.count(EpisodeState.MISSING),
+            canRetry=request.state in (RequestState.FAILED, RequestState.CANCELLED)
+            or (request.state == RequestState.READY and EpisodeState.MISSING in states),
+        )
+        if with_copies:
+            data["episodes"] = [
+                {"episode": e.episode, "title": e.title, "airDate": e.air_date, "state": e.state}
+                for e in request.episodes
+            ]
     if with_copies:
         data["copies"] = [copy_row_json(c, request.copy_id) for c in request.copies]
     return data

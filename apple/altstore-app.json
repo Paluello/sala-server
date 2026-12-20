@@ -1,0 +1,21 @@
+{
+  "apps": [
+    {
+      "name": "Sala",
+      "bundleIdentifier": "me.paluello.sala",
+      "developerName": "Mattia Paluello",
+      "subtitle": "Your films from Jellyfin.",
+      "localizedDescription": "Sala is a film player for iPad (it also runs on Mac) that plays the films on your Jellyfin server: continue watching, recently added, search, and direct play of the original file with the system player or VLC (MKV, DTS, TrueHD, image subtitles). Free, no ads, no account, open source.",
+      "iconURL": "https://github.com/Paluello/sala-server/releases/latest/download/sala-icon.png",
+      "tintColor": "6CB4FF",
+      "screenshots": [],
+      "versions": [{ "minOSVersion": "26.0" }],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "Sala connects to your Jellyfin server on your home network."
+        }
+      }
+    }
+  ]
+}

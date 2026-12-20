@@ -10,7 +10,14 @@ import pytest
 from asgi_lifespan import LifespanManager
 
 from sala_server.app import create_app
-from sala_server.clients.jellyfin import InvalidCredentials, JellyfinUser, LibraryEpisode, LibraryMovie, LibrarySeries
+from sala_server.clients.jellyfin import (
+    InvalidCredentials,
+    JellyfinUser,
+    LibraryEpisode,
+    LibraryIndex,
+    LibraryMovie,
+    LibrarySeries,
+)
 from sala_server.clients.tmdb import CatalogNotConfigured, NotFound
 from sala_server.clients.torznab import SourceConfig, SourceError
 from sala_server.config import Settings
@@ -117,6 +124,12 @@ class FakeJellyfin:
         if token == "jf-token-mattia":
             return self.accounts[("mattia", "segreto")]
         raise InvalidCredentials()
+
+    async def library_index(self):
+        index = LibraryIndex()
+        for movie in self.library:
+            index.add(movie)
+        return index
 
     async def find_movie(self, tmdb_id, imdb_id, titles, year):
         return next((m for m in self.library if m.tmdb_id == str(tmdb_id)), None)

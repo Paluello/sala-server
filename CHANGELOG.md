@@ -16,6 +16,12 @@ Novità
 Sistemato
 - I nomi delle copie con "S02E05" o "Stagione 2" prima delle lingue ora vengono letti bene (prima "ITA" dopo "S02E05" poteva sfuggire).
 
+## 1.1.1 (20 dicembre 2026)
+
+Novità
+- La ricerca segna i film che hai già in Jellyfin (`inLibrary` su ogni risultato di `GET /api/v1/catalog/search`): Sala-server legge l'elenco dei film una volta ogni 5 minuti e lo rilegge subito dopo ogni film aggiunto. Era già impossibile chiedere un doppione (il server risponde «Questo film è già in Jellyfin»), ora lo si vede prima.
+- Serve all'app Sala per iPad, che da questa versione cerca e aggiunge film.
+
 ## 1.1.0 (20 dicembre 2026)
 
 Novità

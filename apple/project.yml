@@ -1,0 +1,55 @@
+name: Sala
+options:
+  bundleIdPrefix: me.paluello
+  developmentLanguage: it
+  deploymentTarget:
+    iOS: "26.0"
+packages:
+  SalaKit:
+    path: Packages/SalaKit
+  VLCKitSPM:
+    url: https://github.com/tylerjonesio/vlckit-spm
+    from: "3.6.0"
+targets:
+  Sala:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources: [Sala]
+    info:
+      path: Sala/Info.plist
+      properties:
+        CFBundleDisplayName: Sala
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: ""
+        UIRequiresFullScreen: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSLocalNetworkUsageDescription: Sala si collega al tuo server Jellyfin nella rete di casa.
+        UIBackgroundModes:
+          - audio
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+    dependencies:
+      - package: SalaKit
+        product: SalaKit
+      - package: VLCKitSPM
+        product: VLCKitSPM
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.paluello.sala
+        MARKETING_VERSION: "0.4.0"
+        CURRENT_PROJECT_VERSION: "7"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SUPPORTS_MACOS_DESIGNED_FOR_IPHONE_IPAD: YES

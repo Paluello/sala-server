@@ -1,0 +1,93 @@
+import XCTest
+@testable import SalaKit
+
+final class LibraryTests: XCTestCase {
+    let movieJSON = #"""
+    {"Id":"m1","Name":"Il sorpasso","ProductionYear":1962,"RunTimeTicks":63000000000,
+     "ImageTags":{"Primary":"abc"},"BackdropImageTags":["def"],
+     "UserData":{"PlaybackPositionTicks":12000000000,"Played":false},
+     "DateCreated":"2026-12-09T10:20:30.1234567Z",
+     "MediaSources":[{"Id":"src1","Container":"mkv","MediaStreams":[
+        {"Index":0,"Type":"Video","Codec":"hevc","Width":3840,"Height":2160},
+        {"Index":1,"Type":"Audio","Codec":"dts","Language":"ita"},
+        {"Index":2,"Type":"Subtitle","Codec":"PGSSUB","Language":"eng"}]}]}
+    """#
+
+    func testResumeAndAllMoviesQueries() async throws {
+        let body = "{\"Items\":[\(movieJSON)],\"TotalRecordCount\":1}"
+        let transport = MockTransport { _ in (200, json(body)) }
+        let client = JellyfinClient(session: testSession, identity: testIdentity, transport: transport)
+
+        let resume = try await client.resumeMovies(userId: "u1")
+        XCTAssertEqual(resume.first?.title, "Il sorpasso")
+        XCTAssertEqual(transport.requests[0].url?.path, "/Users/u1/Items/Resume")
+
+        let page = try await client.movies(userId: "u1", sort: .added, descending: true, search: "sorp")
+        XCTAssertEqual(page.totalRecordCount, 1)
+        let request = transport.requests[1]
+        XCTAssertEqual(query(request, "SortBy"), "DateCreated")
+        XCTAssertEqual(query(request, "SortOrder"), "Descending")
+        XCTAssertEqual(query(request, "SearchTerm"), "sorp")
+        XCTAssertEqual(query(request, "IncludeItemTypes"), "Movie")
+    }
+
+    func testLatestIsPlainArray() async throws {
+        let body = "[\(movieJSON)]"
+        let transport = MockTransport { _ in (200, json(body)) }
+        let client = JellyfinClient(session: testSession, identity: testIdentity, transport: transport)
+        let latest = try await client.latestMovies(userId: "u1")
+        XCTAssertEqual(latest.count, 1)
+    }
+
+    func testMovieResumeAndStreams() async throws {
+        let body = movieJSON
+        let transport = MockTransport { _ in (200, json(body)) }
+        let client = JellyfinClient(session: testSession, identity: testIdentity, transport: transport)
+        let movie = try await client.movie(userId: "u1", id: "m1")
+        XCTAssertEqual(movie.durationSeconds, 6300)
+        XCTAssertEqual(movie.resumeSeconds, 1200)
+        XCTAssertTrue(movie.canResume)
+        XCTAssertEqual(movie.progress, 1200.0 / 6300.0, accuracy: 0.0001)
+        let source = try XCTUnwrap(movie.mediaSources?.first)
+        XCTAssertEqual(source.audio.first?.language, "ita")
+        XCTAssertTrue(source.subtitles.first?.isGraphicSubtitle ?? false)
+    }
+
+    func testReportProgressBody() async throws {
+        let transport = MockTransport { _ in (204, Data()) }
+        let client = JellyfinClient(session: testSession, identity: testIdentity, transport: transport)
+        try await client.reportProgress(itemId: "m1", mediaSourceId: "src1", playSessionId: "p", seconds: 61.5, isPaused: true, method: "DirectPlay")
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(request.url?.path, "/Sessions/Playing/Progress")
+        let body = try XCTUnwrap(request.httpBody.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(body["PositionTicks"] as? Int64, 615_000_000)
+        XCTAssertEqual(body["IsPaused"] as? Bool, true)
+    }
+
+    func testURLs() {
+        let movie = Movie(id: "m1", name: "X", imageTags: ["Primary": "abc"], backdropImageTags: ["def"])
+        let poster = JellyfinURLs.poster(session: testSession, movie: movie, maxWidth: 400)
+        XCTAssertEqual(poster?.path, "/Items/m1/Images/Primary")
+        let stream = JellyfinURLs.directStream(session: testSession, deviceId: "dev-1", itemId: "m1", mediaSourceId: "src1", container: "mkv")
+        XCTAssertEqual(stream.path, "/Videos/m1/stream.mkv")
+        XCTAssertEqual(URLComponents(url: stream, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "static" }?.value, "true")
+        XCTAssertNil(JellyfinURLs.poster(session: testSession, movie: Movie(id: "m2", name: "Y"), maxWidth: 400))
+    }
+
+    func testExternalSubtitlesGetTheirOwnURL() {
+        let source = MediaSource(id: "src1", container: "mkv", mediaStreams: [
+            MediaStream(index: 0, type: "Video", codec: "hevc"),
+            MediaStream(index: 1, type: "Audio", codec: "eac3"),
+            MediaStream(index: 3, type: "Subtitle", codec: "subrip", language: "ita", isExternal: false),
+            MediaStream(index: 2, type: "Subtitle", codec: "subrip", language: "eng", isExternal: false),
+            MediaStream(index: 4, type: "Subtitle", codec: "ass", language: "ita", isExternal: true),
+        ])
+        XCTAssertEqual(source.embeddedSubtitles.map(\.index), [2, 3])
+        XCTAssertEqual(source.externalSubtitles.map(\.index), [4])
+        let url = JellyfinURLs.externalSubtitle(session: testSession, itemId: "m1", mediaSourceId: "src1", stream: source.externalSubtitles[0])
+        XCTAssertEqual(url.path, "/Videos/m1/src1/Subtitles/4/0/Stream.ass")
+        let srt = JellyfinURLs.externalSubtitle(session: testSession, itemId: "m1", mediaSourceId: "src1", stream: source.subtitles[0])
+        XCTAssertTrue(srt.path.hasSuffix("Stream.srt"))
+        XCTAssertNotNil(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "api_key" })
+    }
+}

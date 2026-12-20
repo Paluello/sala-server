@@ -417,6 +417,9 @@ class Worker:
         try:
             await self.services.jellyfin.refresh_movies()
             request.message = None
+            forget = getattr(self.services.jellyfin, "forget_index", None)
+            if forget:
+                forget()
         except Exception:
             request.message = "Jellyfin non ha risposto: il film comparirà alla prossima scansione"
         request.state = RequestState.READY

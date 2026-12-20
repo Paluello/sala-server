@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Query
 from sqlalchemy import select
 
-from sala_server.clients.jellyfin import JellyfinError, LibraryMovie
+from sala_server.clients.jellyfin import JellyfinError, LibraryIndex, LibraryMovie
 from sala_server.clients.tmdb import CatalogNotConfigured, CatalogUnavailable, NotFound
 from sala_server.deps import ServicesDep, SessionDep, UserDep, api_error
 from sala_server.models import Source
@@ -59,6 +59,12 @@ async def search(
         results = await services.tmdb.search(key, q, prefs.catalog_language)
     except (CatalogNotConfigured, CatalogUnavailable) as error:
         raise _catalog_error(error) from error
+    try:
+        index = await services.jellyfin.library_index()
+    except Exception:  # Jellyfin down: the search still works, without the marks.
+        index = LibraryIndex()
+    for item in results:
+        item["inLibrary"] = index.has(item["tmdbId"], [item["title"], item["originalTitle"]], item["year"])
     return {"results": results}
 
 

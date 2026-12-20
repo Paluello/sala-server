@@ -10,6 +10,11 @@ on:
   pull_request:
     paths: ['apple/**', '.github/workflows/apple.yml']
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Pubblica una release di prova con questo tag (es. apple-v0.1.0). Vuoto: solo l'.ipa come artefatto."
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -69,7 +74,17 @@ jobs:
         with:
           name: Sala-ipa
           path: apple/build/Sala.ipa
-      - name: Draft release
+      - name: Publish test release
+        if: inputs.version != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Sala ${{ inputs.version }} (prova)
+          prerelease: true
+          body_path: apple/release-notes/${{ inputs.version }}.md
+          files: apple/build/Sala.ipa
+      - name: Tag release
         if: startsWith(github.ref, 'refs/tags/apple-v')
         uses: softprops/action-gh-release@v2
         with:

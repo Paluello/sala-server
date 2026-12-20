@@ -1,0 +1,79 @@
+name: App Apple
+
+# Compila l'app Sala (cartella apple/) e prepara l'.ipa non firmata per AltStore.
+# Su push di un tag "apple-v*" crea anche una release in bozza con l'.ipa allegata.
+
+on:
+  push:
+    paths: ['apple/**', '.github/workflows/apple.yml']
+    tags: ['apple-v*']
+  pull_request:
+    paths: ['apple/**', '.github/workflows/apple.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  salakit-tests:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then echo "No Xcode 26 on this runner"; exit 1; fi
+          sudo xcode-select -s "$XCODE"
+      - name: Test SalaKit
+        working-directory: apple/Packages/SalaKit
+        run: swift test
+
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then echo "No Xcode 26 on this runner"; exit 1; fi
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+      - name: Generate project
+        working-directory: apple
+        run: brew install xcodegen && xcodegen generate
+      # Build non firmata: AltStore e SideStore la firmano con l'Apple ID di chi installa.
+      - name: Archive
+        working-directory: apple
+        run: |
+          xcodebuild archive \
+            -project Sala.xcodeproj -scheme Sala -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath build/Sala.xcarchive \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tee build.log | grep -E "error:|warning: .*Sala/|ARCHIVE (SUCCEEDED|FAILED)" ; exit ${PIPESTATUS[0]}
+      - name: Show errors
+        if: failure()
+        working-directory: apple
+        run: grep -E "error" build.log | head -80 || true
+      - name: Package .ipa
+        working-directory: apple
+        run: |
+          mkdir -p build/Payload
+          cp -R build/Sala.xcarchive/Products/Applications/Sala.app build/Payload/
+          (cd build && zip -qry Sala.ipa Payload)
+          ls -lh build/Sala.ipa
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sala-ipa
+          path: apple/build/Sala.ipa
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/apple-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          prerelease: true
+          files: apple/build/Sala.ipa
+          generate_release_notes: true

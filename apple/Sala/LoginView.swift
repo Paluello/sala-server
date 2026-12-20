@@ -8,6 +8,7 @@ struct LoginView: View {
     @State private var password = ""
     @State private var working = false
     @State private var error: String?
+    @State private var details = ""
     @FocusState private var focus: Field?
 
     enum Field { case address, username, password }
@@ -45,9 +46,17 @@ struct LoginView: View {
                 }
 
                 if let error {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .font(.callout)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .font(.callout)
+                        if !details.isEmpty {
+                            Text("Dettagli: \(details)")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(Theme.secondaryText)
+                                .textSelection(.enabled)
+                        }
+                    }
                 }
 
                 Button(action: submit) {
@@ -82,6 +91,7 @@ struct LoginView: View {
         guard !working else { return }
         working = true
         error = nil
+        details = ""
         Task {
             defer { working = false }
             do {
@@ -89,6 +99,7 @@ struct LoginView: View {
                 password = ""
             } catch {
                 self.error = model.message(for: error)
+                details = ConnectLog.text
             }
         }
     }

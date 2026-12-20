@@ -57,6 +57,16 @@ private struct AuthenticationResult: Decodable {
     enum CodingKeys: String, CodingKey { case accessToken = "AccessToken", serverId = "ServerId", user = "User" }
 }
 
+/// What went wrong on the last connection attempt, shown under the login error so a failure can be diagnosed.
+public enum ConnectLog {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var lines: [String] = []
+
+    public static var text: String { lock.withLock { lines.joined(separator: "\n") } }
+    static func reset() { lock.withLock { lines = [] } }
+    static func note(_ line: String) { lock.withLock { lines.append(line) } }
+}
+
 public actor JellyfinClient {
     public static let minimumVersion = [10, 10, 0]
 
@@ -78,12 +88,14 @@ public actor JellyfinClient {
 
     /// Finds the first address that answers as a Jellyfin server and checks its version.
     public static func connect(input: String, identity: ClientIdentity, transport: HTTPTransport) async throws -> (JellyfinClient, PublicServerInfo) {
+        ConnectLog.reset()
         for candidate in try ServerAddress.candidates(from: input) {
             let client = JellyfinClient(baseURL: candidate, identity: identity, transport: transport)
             let info: PublicServerInfo
             do {
-                info = try await client.publicInfo(timeout: 5)
+                info = try await client.publicInfo(timeout: 8)
             } catch {
+                ConnectLog.note("\(candidate.absoluteString): \(error)")
                 continue
             }
             guard isSupported(version: info.version) else { throw SalaError.unsupportedVersion(info.version) }
@@ -157,12 +169,14 @@ public actor JellyfinClient {
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as URLError {
+            ConnectLog.note("URLError \(error.code.rawValue): \(error.localizedDescription)")
             switch error.code {
             case .cancelled: throw CancellationError()
             case .timedOut: throw SalaError.timedOut
             default: throw SalaError.serverUnreachable
             }
         } catch {
+            ConnectLog.note("\(error)")
             throw SalaError.serverUnreachable
         }
         switch response.statusCode {

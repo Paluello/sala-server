@@ -31,7 +31,7 @@ final class AppModel {
             deviceId = UUID().uuidString
             defaults.set(deviceId, forKey: "deviceId")
         }
-        identity = ClientIdentity(deviceName: UIDevice.current.name, deviceId: deviceId, appVersion: Self.appVersion)
+        identity = ClientIdentity(deviceName: UIDevice.current.model, deviceId: deviceId, appVersion: Self.appVersion)
         playerPreference = PlayerPreference(rawValue: defaults.string(forKey: "playerPreference") ?? "") ?? .automatic
         if let saved = store.load() {
             use(saved)

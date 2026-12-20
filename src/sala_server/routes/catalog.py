@@ -61,8 +61,8 @@ async def find_in_library(services: ServicesDep, movie: dict[str, Any]) -> Libra
 
 async def mark_owned(services: ServicesDep, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     library = await snapshot(services)
-    if library is None:
-        return results
+    if library is None:  # Jellyfin down: the search still works, without the marks.
+        return [{**m, "inLibrary": False} for m in results]
     return [
         {
             **m,

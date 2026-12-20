@@ -1,0 +1,5 @@
+*.xcodeproj/
+build/
+.build/
+DerivedData/
+Packages/SalaKit/.swiftpm/

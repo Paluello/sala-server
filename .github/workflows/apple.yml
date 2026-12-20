@@ -1,0 +1,173 @@
+name: App Apple
+
+# Compila l'app Sala (cartella apple/) e prepara l'.ipa non firmata per AltStore.
+# Su push di un tag "apple-v*" crea anche una release in bozza con l'.ipa allegata.
+
+on:
+  push:
+    paths: ['apple/**', '.github/workflows/apple.yml']
+    tags: ['apple-v*']
+  pull_request:
+    paths: ['apple/**', '.github/workflows/apple.yml']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Pubblica la release (va anche su AltStore) con questo tag (es. apple-v0.1.0). Vuoto: solo l'.ipa come artefatto."
+        required: false
+        default: ""
+      screens:
+        description: "Fai le schermate iPad in modalità demo (commit in apple/docs/screens)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  salakit-tests:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then echo "No Xcode 26 on this runner"; exit 1; fi
+          sudo xcode-select -s "$XCODE"
+      - name: Test SalaKit
+        working-directory: apple/Packages/SalaKit
+        run: swift test
+
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then echo "No Xcode 26 on this runner"; exit 1; fi
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+      - name: Generate project
+        working-directory: apple
+        run: brew install xcodegen && xcodegen generate
+      # Build non firmata: AltStore e SideStore la firmano con l'Apple ID di chi installa.
+      - name: Archive
+        working-directory: apple
+        run: |
+          xcodebuild archive \
+            -project Sala.xcodeproj -scheme Sala -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath build/Sala.xcarchive \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tee build.log | grep -E "error:|warning: .*Sala/|ARCHIVE (SUCCEEDED|FAILED)" ; exit ${PIPESTATUS[0]}
+      - name: Show errors
+        if: failure()
+        working-directory: apple
+        run: grep -E "error" build.log | head -80 || true
+      - name: Package .ipa
+        working-directory: apple
+        run: |
+          mkdir -p build/Payload
+          cp -R build/Sala.xcarchive/Products/Applications/Sala.app build/Payload/
+          (cd build && zip -qry Sala.ipa Payload)
+          ls -lh build/Sala.ipa
+          # Scheda per la sorgente AltStore di paluello.me (letta dalla release).
+          cp altstore-app.json build/altstore-app.json
+          cp Sala/Assets.xcassets/AppIcon.appiconset/icon-1024.png build/sala-icon.png
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sala-ipa
+          path: apple/build/Sala.ipa
+      - name: Publish test release
+        if: inputs.version != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Sala ${{ inputs.version }}
+          prerelease: false
+          make_latest: true
+          body_path: apple/release-notes/${{ inputs.version }}.md
+          files: |
+            apple/build/Sala.ipa
+            apple/build/altstore-app.json
+            apple/build/sala-icon.png
+      - name: Tag release
+        if: startsWith(github.ref, 'refs/tags/apple-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          prerelease: true
+          files: apple/build/Sala.ipa
+          generate_release_notes: true
+
+  screens:
+    if: inputs.screens
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+      - name: Generate project
+        working-directory: apple
+        run: brew install xcodegen && xcodegen generate
+      - name: Pick and boot an iPad simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          runtimes = sorted((r for r in data if "iOS-26" in r), reverse=True)
+          for want in ("iPad Pro 11", "iPad Air 11", "iPad Pro", "iPad Air", "iPad"):
+              for r in runtimes:
+                  for d in data[r]:
+                      if d["name"].startswith(want):
+                          print(d["udid"]); sys.exit()
+          ')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl ui "$UDID" appearance dark
+          xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3
+      - name: Build for the simulator
+        working-directory: apple
+        run: |
+          xcodebuild -project Sala.xcodeproj -scheme Sala -configuration Debug \
+            -destination "id=$UDID" -derivedDataPath build -skipPackagePluginValidation \
+            build CODE_SIGNING_ALLOWED=NO | tail -5
+          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Sala.app
+      - name: Take screenshots
+        working-directory: apple
+        run: |
+          mkdir -p docs/screens
+          shot() {
+            name=$1; shift
+            xcrun simctl terminate "$UDID" me.paluello.sala 2>/dev/null || true
+            xcrun simctl launch "$UDID" me.paluello.sala -SalaDemo "$@"
+            sleep 8
+            xcrun simctl io "$UDID" screenshot "docs/screens/$name.png"
+          }
+          shot home -SalaDemoRoute home -SalaDemoLandscape
+          shot tutti -SalaDemoRoute all -SalaDemoLandscape
+          shot scheda -SalaDemoRoute movie -SalaDemoLandscape
+          shot scheda-nuovo -SalaDemoRoute movie -SalaDemoMovie f03 -SalaDemoLandscape
+          shot aggiungi -SalaDemoRoute discover -SalaDemoSearch faro
+          shot in-arrivo -SalaDemoRoute requests
+          shot impostazioni -SalaDemoRoute settings -SalaDemoLandscape
+          shot accesso -SalaDemoRoute login -SalaDemoLandscape
+          shot home-verticale -SalaDemoRoute home
+          shot scheda-verticale -SalaDemoRoute movie
+          ls -l docs/screens
+      - name: Commit screenshots
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add apple/docs/screens
+          git commit -m "Schermate app Sala (modalità demo)" || exit 0
+          git push

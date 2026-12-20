@@ -77,4 +77,4 @@ async def test_library_unavailable(ctx):
     r = await ctx.client.get("/api/v1/library", headers=admin)
     assert r.status_code == 503
     results = (await ctx.client.get("/api/v1/catalog/search", params={"q": "matrix"}, headers=admin)).json()["results"]
-    assert "inLibrary" not in results[0]
+    assert results[0]["inLibrary"] is False

@@ -37,6 +37,7 @@ class LibraryMovie:
     imdb_id: str | None
     path: str | None
     width: int | None = None
+    has_image: bool = False
 
 
 def loose(text: str) -> str:
@@ -153,6 +154,56 @@ class JellyfinClient:
                 )
             )
         return movies
+
+    async def library_movies(self) -> list[LibraryMovie]:
+        """Every film in Jellyfin, light fields only: used for "I miei film" and the "ce l'hai" marks."""
+        if not self.api_key:
+            raise JellyfinError("No Jellyfin API key")
+        response = await self._request(
+            "GET",
+            "/Items",
+            token=self.api_key,
+            params={
+                "IncludeItemTypes": "Movie",
+                "Recursive": "true",
+                "SortBy": "SortName",
+                "Fields": "ProviderIds,Path",
+                "EnableImageTypes": "Primary",
+                "ImageTypeLimit": "1",
+                "EnableUserData": "false",
+            },
+            timeout=60,
+        )
+        self._check(response)
+        movies = []
+        for item in response.json().get("Items", []):
+            ids = {k.lower(): v for k, v in (item.get("ProviderIds") or {}).items()}
+            width = item.get("Width")
+            movies.append(
+                LibraryMovie(
+                    id=item["Id"],
+                    name=item.get("Name", ""),
+                    year=item.get("ProductionYear"),
+                    tmdb_id=ids.get("tmdb"),
+                    imdb_id=ids.get("imdb"),
+                    path=item.get("Path"),
+                    width=int(width) if width else None,
+                    has_image=bool((item.get("ImageTags") or {}).get("Primary")),
+                )
+            )
+        return movies
+
+    async def poster(self, item_id: str) -> tuple[bytes, str] | None:
+        """A film's poster from Jellyfin, small, so the web page can show it without reaching Jellyfin itself."""
+        response = await self._request(
+            "GET",
+            f"/Items/{item_id}/Images/Primary",
+            token=self.api_key,
+            params={"fillHeight": "450", "quality": "85"},
+        )
+        if response.status_code != 200:
+            return None
+        return response.content, response.headers.get("content-type", "image/jpeg")
 
     async def find_movie(
         self, tmdb_id: int, imdb_id: str | None, titles: list[str], year: int | None

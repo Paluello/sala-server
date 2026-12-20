@@ -124,20 +124,24 @@ struct DemoTransport: HTTPTransport {
         if path.contains("/api/v1/") {
             if path.hasSuffix("/health") {
                 body = ["name": "Sala-server", "version": "1.1.0", "apiVersion": 1, "jellyfin": "ok", "catalog": "ok",
-                        "sources": 3, "setupNeeded": false, "vpn": "ok"]
+                        "sources": 3, "setupNeeded": false, "vpn": "ok"] as [String: Any]
             } else if path.hasSuffix("/catalog/search") {
                 let term = (q("q") ?? "").lowercased()
-                body = ["results": Demo.catalog.filter { term.isEmpty || $0.1.lowercased().contains(String(term.prefix(3))) }.map(Demo.catalogJSON)]
+                let found: [[String: Any]] = Demo.catalog.filter { term.isEmpty || $0.1.lowercased().contains(String(term.prefix(3))) }.map(Demo.catalogJSON)
+                body = ["results": found] as [String: Any]
             } else if path.contains("/movies/"), let id = Int(url.lastPathComponent), let c = Demo.catalog.first(where: { $0.0 == id }) {
                 var movie = Demo.catalogJSON(c)
                 movie["runtimeMinutes"] = 112
                 movie["genres"] = ["Dramma", "Mistero"]
-                movie["inLibrary"] = c.4 ? (["jellyfinId": "f01", "name": c.1, "year": c.2, "width": 3840] as Any) : (NSNull() as Any)
+                let copy: [String: Any] = ["jellyfinId": "f01", "name": c.1, "year": c.2, "width": 3840]
+                if c.4 { movie["inLibrary"] = copy } else { movie["inLibrary"] = NSNull() }
                 body = movie
             } else if path.hasSuffix("/requests") {
-                body = request.httpMethod == "POST" ? ["created": true, "request": Demo.requests[0]] : ["requests": Demo.requests]
+                let created: [String: Any] = ["created": true, "request": Demo.requests[0]]
+                let list: [String: Any] = ["requests": Demo.requests]
+                body = request.httpMethod == "POST" ? created : list
             } else if let id = Int(url.lastPathComponent), var r = Demo.requests.first(where: { $0["id"] as? Int == id }) {
-                r["copies"] = [
+                let copies: [[String: Any]] = [
                     ["id": 11, "title": "Faro.Rosso.2022.1080p.BluRay.x264", "sizeBytes": 9_800_000_000, "seeders": 41, "score": 61,
                      "autoOk": false, "resolution": "1080p", "codec": "x264", "audioName": "Inglese",
                      "reasons": ["1080p", "Blu-ray", "41 persone lo condividono"], "problems": ["Audio solo in inglese"]],
@@ -145,6 +149,7 @@ struct DemoTransport: HTTPTransport {
                      "autoOk": false, "resolution": "2160p", "codec": "HEVC", "hdr": true, "audioName": "Inglese",
                      "reasons": ["4K HDR", "12 persone lo condividono"], "problems": ["Audio solo in inglese", "File grande"]],
                 ]
+                r["copies"] = copies
                 body = r
             }
         } else if path.hasSuffix("/Items/Resume") {

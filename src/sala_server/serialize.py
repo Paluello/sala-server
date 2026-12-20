@@ -30,6 +30,7 @@ def request_json(request: Request, with_copies: bool = False) -> dict[str, Any]:
         "title": request.title,
         "year": request.year,
         "posterUrl": request.poster_url,
+        "backdropUrl": request.backdrop_url,
         "state": request.state,
         "group": RequestState.GROUPS.get(request.state, "coming"),
         "message": request.message,

@@ -101,6 +101,17 @@ async def test_search_and_movie_page(ctx):
     assert (await ctx.client.get("/api/v1/movies/1", headers=admin)).status_code == 404
 
 
+async def test_trending_for_the_home_page(ctx):
+    admin = await ctx.login()
+    r = await ctx.client.get("/api/v1/catalog/trending", headers=admin)
+    assert r.status_code == 409
+    await ctx.setup(admin, catalogLanguage="it-IT")
+    results = (await ctx.client.get("/api/v1/catalog/trending", headers=admin)).json()["results"]
+    assert results[0]["title"] == "Matrix"
+    assert results[0]["backdropUrl"].endswith("b.jpg")
+    assert ctx.tmdb.languages[-1] == "it-IT"
+
+
 async def test_copies_best_first(ctx):
     admin = await ctx.login()
     await ctx.setup(admin)
@@ -144,7 +155,7 @@ async def test_copies_without_sources(ctx):
 async def test_settings_page_is_served(ctx):
     page = await ctx.client.get("/")
     assert page.status_code == 200
-    assert "Sala-server" in page.text
+    assert "<title>Sala</title>" in page.text
     assert (await ctx.client.get("/app.js")).status_code == 200
 
 

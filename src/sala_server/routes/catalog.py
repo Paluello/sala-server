@@ -68,6 +68,17 @@ async def search(
     return {"results": results}
 
 
+@router.get("/catalog/trending")
+async def trending(services: ServicesDep, session: SessionDep, _user: UserDep) -> dict:
+    key = await _key(services, session)
+    prefs = await load_preferences(session)
+    try:
+        results = await services.tmdb.trending(key, prefs.catalog_language)
+    except (CatalogNotConfigured, CatalogUnavailable) as error:
+        raise _catalog_error(error) from error
+    return {"results": results}
+
+
 @router.get("/movies/{tmdb_id}")
 async def movie_page(tmdb_id: int, services: ServicesDep, session: SessionDep, _user: UserDep) -> dict:
     movie, _prefs = await _movie(services, session, tmdb_id)

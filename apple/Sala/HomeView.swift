@@ -10,10 +10,9 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
+            VStack(alignment: .leading, spacing: 36) {
                 if let hero = resume.first ?? latest.first {
-                    NavigationLink(value: hero) { HeroView(movie: hero) }
-                        .buttonStyle(.plain)
+                    HeroView(movie: hero)
                 }
                 if !resume.isEmpty {
                     row("Continua a guardare") {
@@ -25,35 +24,38 @@ struct HomeView: View {
                 if !latest.isEmpty {
                     row("Aggiunti di recente") {
                         ForEach(latest) { movie in
-                            NavigationLink(value: movie) { PosterCell(movie: movie).frame(width: 150) }.buttonStyle(.plain)
+                            NavigationLink(value: movie) { PosterCell(movie: movie).frame(width: 156) }.buttonStyle(.plain)
                         }
                     }
                 }
                 if loaded, resume.isEmpty, latest.isEmpty, error == nil {
                     ContentUnavailableView("Nessun film", systemImage: "film",
                                            description: Text("La libreria film di Jellyfin è vuota."))
+                        .padding(.top, 120)
                 }
                 if let error {
                     ErrorBox(message: error) { Task { await load() } }
+                        .padding(.top, 120)
                 }
             }
-            .padding(.bottom, 32)
+            .padding(.bottom, 40)
         }
         .background(Theme.background)
-        .navigationTitle("Home")
-        .toolbarTitleDisplayMode(.inline)
+        .ignoresSafeArea(edges: .top)
+        .toolbar(.hidden, for: .navigationBar)
         .refreshable { await load() }
         .task(id: model.libraryVersion) { await load() }
         .overlay { if !loaded { ProgressView() } }
     }
 
     private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.title3.weight(.semibold)).padding(.horizontal, 24)
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title).font(.title2.weight(.bold)).padding(.horizontal, Theme.margin)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 16) { content() }
-                    .padding(.horizontal, 24)
+                LazyHStack(alignment: .top, spacing: 18) { content() }
+                    .padding(.horizontal, Theme.margin)
             }
+            .scrollClipDisabled()
         }
     }
 
@@ -73,31 +75,47 @@ struct HomeView: View {
     }
 }
 
+/// The film at the top of Home: the backdrop edge to edge, with the title and the play button on it.
 struct HeroView: View {
     @Environment(AppModel.self) private var model
     let movie: Movie
 
     var body: some View {
-        BackdropImage(url: model.backdropURL(movie), title: movie.title)
-            .frame(height: 380)
-            .overlay {
-                LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
-            }
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(movie.canResume ? "Riprendi" : "Nuovo nella libreria")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.accent)
-                    Text(movie.title).font(.largeTitle.weight(.bold))
-                    if movie.canResume {
-                        HStack(spacing: 10) {
-                            ProgressBar(value: movie.progress).frame(width: 160)
-                            Text(Format.remaining(movie)).font(.caption).foregroundStyle(Theme.secondaryText)
+        NavigationLink(value: movie) {
+            BackdropImage(url: model.backdropURL(movie), title: movie.title)
+                .frame(height: 520)
+                .overlay {
+                    LinearGradient(stops: [.init(color: .black.opacity(0.45), location: 0),
+                                           .init(color: .clear, location: 0.25),
+                                           .init(color: .clear, location: 0.45),
+                                           .init(color: .black, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+                .overlay(alignment: .bottomLeading) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(movie.canResume ? "CONTINUA A GUARDARE" : "NUOVO NELLA LIBRERIA")
+                            .font(.caption.weight(.semibold))
+                            .tracking(1.2)
+                            .foregroundStyle(Theme.accent)
+                        Text(movie.title)
+                            .font(.system(size: 46, weight: .bold))
+                            .lineLimit(2)
+                        Text(MovieFacts.line(movie))
+                            .foregroundStyle(Theme.secondaryText)
+                        if movie.canResume {
+                            HStack(spacing: 12) {
+                                ProgressBar(value: movie.progress).frame(width: 220)
+                                Text(Format.remaining(movie)).font(.callout).foregroundStyle(Theme.secondaryText)
+                            }
+                            .padding(.top, 4)
                         }
                     }
+                    .frame(maxWidth: 640, alignment: .leading)
+                    .padding(.horizontal, Theme.margin)
+                    .padding(.bottom, 28)
                 }
-                .padding(24)
-            }
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -106,14 +124,24 @@ struct ResumeCard: View {
     let movie: Movie
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             BackdropImage(url: model.backdropURL(movie, width: 640) ?? model.posterURL(movie), title: movie.title)
-                .frame(width: 280, height: 158)
-                .clipShape(.rect(cornerRadius: 8))
-                .overlay(alignment: .bottom) { ProgressBar(value: movie.progress).padding(8) }
-            Text(movie.title).font(.subheadline).lineLimit(1)
-            Text(Format.remaining(movie)).font(.caption).foregroundStyle(Theme.secondaryText)
+                .frame(width: 300, height: 169)
+                .clipShape(.rect(cornerRadius: 10))
+                .overlay(alignment: .bottom) { ProgressBar(value: movie.progress).padding(10) }
+            Text(movie.title).font(.headline).lineLimit(1)
+            Text(Format.remaining(movie)).font(.subheadline).foregroundStyle(Theme.secondaryText)
         }
-        .frame(width: 280, alignment: .leading)
+        .frame(width: 300, alignment: .leading)
+    }
+}
+
+enum MovieFacts {
+    static func line(_ movie: Movie) -> String {
+        var parts: [String] = []
+        if let year = movie.productionYear { parts.append(String(year)) }
+        if movie.durationSeconds > 0 { parts.append(Format.duration(movie.durationSeconds)) }
+        if let genres = movie.genres, !genres.isEmpty { parts.append(genres.prefix(2).joined(separator: ", ")) }
+        return parts.joined(separator: " · ")
     }
 }

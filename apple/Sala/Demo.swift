@@ -127,10 +127,8 @@ struct DemoArt: View {
             LinearGradient(colors: [Color(hue: stable, saturation: 0.55, brightness: 0.55),
                                     Color(hue: (stable + 0.12).truncatingRemainder(dividingBy: 1), saturation: 0.7, brightness: 0.22)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-            Circle()
-                .fill(Color(hue: (stable + 0.5).truncatingRemainder(dividingBy: 1), saturation: 0.35, brightness: 0.9).opacity(0.35))
-                .scaleEffect(0.7)
-                .offset(x: 30, y: -40)
+            RadialGradient(colors: [Color(hue: (stable + 0.5).truncatingRemainder(dividingBy: 1), saturation: 0.4, brightness: 0.95).opacity(0.45), .clear],
+                           center: UnitPoint(x: 0.7, y: 0.3), startRadius: 0, endRadius: 260)
             if showsTitle {
                 Text(title.uppercased())
                     .font(.system(size: 18, weight: .heavy))

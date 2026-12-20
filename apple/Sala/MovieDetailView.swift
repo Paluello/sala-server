@@ -17,83 +17,114 @@ struct MovieDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 BackdropImage(url: model.backdropURL(movie), title: movie.title)
-                    .frame(height: 340)
-                    .overlay { LinearGradient(colors: [.clear, .black], startPoint: .center, endPoint: .bottom) }
-
-                HStack(alignment: .top, spacing: 28) {
-                    PosterImage(url: model.posterURL(movie, width: 500), title: movie.title)
-                        .frame(width: 180)
-                        .offset(y: -90)
-                        .padding(.bottom, -90)
-                        .shadow(radius: 20)
-
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text(movie.title).font(.largeTitle.weight(.bold))
-                        Text(facts).foregroundStyle(Theme.secondaryText)
-                        actions
-                        if let error {
-                            Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                        }
+                    .frame(height: 560)
+                    .overlay {
+                        LinearGradient(stops: [.init(color: .black.opacity(0.5), location: 0),
+                                               .init(color: .clear, location: 0.2),
+                                               .init(color: .clear, location: 0.4),
+                                               .init(color: .black, location: 1)],
+                                       startPoint: .top, endPoint: .bottom)
                     }
-                }
-                .padding(.horizontal, 28)
+                    .overlay(alignment: .bottomLeading) { header }
 
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 28) {
                     if let overview = movie.overview, !overview.isEmpty {
-                        Text(overview).font(.body).frame(maxWidth: 720, alignment: .leading)
+                        Text(overview)
+                            .font(.title3)
+                            .lineSpacing(3)
+                            .frame(maxWidth: 680, alignment: .leading)
                     }
                     if let source { FileInfo(source: source, preference: model.playerPreference) }
                 }
-                .padding(28)
+                .padding(.horizontal, Theme.margin)
+                .padding(.top, 8)
+                .padding(.bottom, 40)
             }
         }
         .background(Theme.background)
         .ignoresSafeArea(edges: .top)
-        .toolbarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .navigationTitle("")
         .task { await reload() }
         .fullScreenCover(item: $playing, onDismiss: playbackEnded) { request in
             if let client = model.client { VLCPlayerScreen(request: request, client: client) }
         }
     }
 
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(movie.title)
+                .font(.system(size: 50, weight: .bold))
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+            HStack(spacing: 10) {
+                Text(facts).foregroundStyle(Theme.secondaryText)
+                if let rating = movie.officialRating { Badge(text: rating) }
+                if let video = source?.video, let width = video.width, width >= 3200 { Badge(text: "4K") }
+                if let range = source?.video?.videoRangeType, range != "SDR" { Badge(text: range) }
+            }
+            .font(.callout)
+            if movie.canResume {
+                HStack(spacing: 12) {
+                    ProgressBar(value: movie.progress).frame(width: 220)
+                    Text(Format.remaining(movie)).font(.callout).foregroundStyle(Theme.secondaryText)
+                }
+            }
+            actions.padding(.top, 6)
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+        }
+        .frame(maxWidth: 720, alignment: .leading)
+        .padding(.horizontal, Theme.margin)
+        .padding(.bottom, 24)
+    }
+
     private var facts: String {
         var parts: [String] = []
         if let year = movie.productionYear { parts.append(String(year)) }
         if movie.durationSeconds > 0 { parts.append(Format.duration(movie.durationSeconds)) }
-        if let rating = movie.officialRating { parts.append(rating) }
         if let genres = movie.genres, !genres.isEmpty { parts.append(genres.prefix(3).joined(separator: ", ")) }
         return parts.joined(separator: " · ")
     }
 
     @ViewBuilder private var actions: some View {
         HStack(spacing: 12) {
+            Button { play(from: movie.canResume ? movie.resumeSeconds : 0) } label: {
+                Label(movie.canResume ? "Riprendi" : "Guarda", systemImage: "play.fill")
+                    .font(.headline)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                    .fixedSize()
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .foregroundStyle(.black)
             if movie.canResume {
-                Button { play(from: movie.resumeSeconds) } label: {
-                    Label("Riprendi da \(Format.clock(movie.resumeSeconds))", systemImage: "play.fill")
-                        .fontWeight(.semibold).padding(.horizontal, 6).padding(.vertical, 4)
-                }
-                .buttonStyle(.borderedProminent)
-                .foregroundStyle(.black)
                 Button { play(from: 0) } label: {
-                    Label("Dall'inizio", systemImage: "backward.end.fill").padding(.vertical, 4)
+                    Label("Dall'inizio", systemImage: "arrow.counterclockwise")
+                        .font(.headline)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .fixedSize()
                 }
                 .buttonStyle(.bordered)
-            } else {
-                Button { play(from: 0) } label: {
-                    Label("Guarda", systemImage: "play.fill")
-                        .fontWeight(.semibold).padding(.horizontal, 12).padding(.vertical, 4)
-                }
-                .buttonStyle(.borderedProminent)
-                .foregroundStyle(.black)
+                .buttonBorderShape(.capsule)
+                .tint(.white)
             }
             Menu {
                 ForEach(PlayerKind.allCases, id: \.self) { kind in
                     Button("Guarda con \(kind.label)") { play(from: movie.canResume ? movie.resumeSeconds : 0, force: kind) }
                 }
             } label: {
-                Image(systemName: "ellipsis").padding(.vertical, 10).padding(.horizontal, 4)
+                Image(systemName: "ellipsis")
+                    .font(.headline)
+                    .frame(width: 22, height: 22)
+                    .padding(12)
             }
             .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
+            .tint(.white)
             .accessibilityLabel("Scegli il player")
         }
         .disabled(source == nil)
@@ -138,6 +169,19 @@ struct MovieDetailView: View {
     }
 }
 
+struct Badge: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(.white.opacity(0.5), lineWidth: 1))
+            .foregroundStyle(.white.opacity(0.85))
+    }
+}
+
 struct FileInfo: View {
     let source: MediaSource
     let preference: PlayerPreference
@@ -145,7 +189,7 @@ struct FileInfo: View {
     var body: some View {
         let decision = PlayerChoice.decide(source, preference: preference)
         VStack(alignment: .leading, spacing: 10) {
-            Text("File").font(.headline)
+            Text("Audio, sottotitoli e file").font(.headline)
             Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
                 if let video = source.video {
                     row("Video", [resolution(video), video.codec?.uppercased(), video.videoRangeType].compactMap { $0 }.joined(separator: " · "))

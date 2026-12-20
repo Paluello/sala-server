@@ -8,7 +8,7 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .home: "Home"
-        case .all: "Tutti i film"
+        case .all: "Film"
         case .settings: "Impostazioni"
         }
     }
@@ -22,21 +22,16 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
     }
 }
 
+/// Tabs at the top on iPad (they turn into a sidebar on request), like the Apple TV and Music apps.
 struct MainView: View {
     @Environment(AppModel.self) private var model
-    @State private var section: SidebarItem? = Demo.isOn ? (Demo.route == "all" ? .all : Demo.route == "settings" ? .settings : .home) : .home
+    @State private var tab: SidebarItem = Demo.isOn ? (Demo.route == "all" ? .all : Demo.route == "settings" ? .settings : .home) : .home
     @State private var homePath = NavigationPath()
     @State private var allPath = NavigationPath()
 
     var body: some View {
-        NavigationSplitView {
-            List(SidebarItem.allCases, selection: $section) { item in
-                Label(item.title, systemImage: item.icon).tag(item)
-            }
-            .navigationTitle("Sala")
-        } detail: {
-            switch section ?? .home {
-            case .home:
+        TabView(selection: $tab) {
+            Tab(SidebarItem.home.title, systemImage: SidebarItem.home.icon, value: .home) {
                 NavigationStack(path: $homePath) {
                     HomeView().movieDestination()
                 }
@@ -46,14 +41,17 @@ struct MainView: View {
                         homePath.append(movie)
                     }
                 }
-            case .all:
+            }
+            Tab(SidebarItem.all.title, systemImage: SidebarItem.all.icon, value: .all) {
                 NavigationStack(path: $allPath) {
                     AllMoviesView().movieDestination()
                 }
-            case .settings:
+            }
+            Tab(SidebarItem.settings.title, systemImage: SidebarItem.settings.icon, value: .settings) {
                 NavigationStack { SettingsView() }
             }
         }
+        .tabViewStyle(.sidebarAdaptable)
     }
 }
 

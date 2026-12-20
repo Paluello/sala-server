@@ -10,18 +10,26 @@ struct AllMoviesView: View {
     @State private var loading = false
     @State private var error: String?
 
-    private let columns = [GridItem(.adaptive(minimum: 140, maximum: 190), spacing: 20, alignment: .top)]
+    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 22, alignment: .top)]
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: columns, spacing: 24) {
+            if total > 0 {
+                Text(total == 1 ? "1 film" : "\(total) film")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Theme.margin)
+            }
+            LazyVGrid(columns: columns, spacing: 28) {
                 ForEach(movies) { movie in
                     NavigationLink(value: movie) { PosterCell(movie: movie) }
                         .buttonStyle(.plain)
                         .onAppear { if movie.id == movies.last?.id { Task { await loadMore() } } }
                 }
             }
-            .padding(24)
+            .padding(.horizontal, Theme.margin)
+            .padding(.vertical, 16)
             if let error {
                 ErrorBox(message: error) { Task { await reload() } }
             } else if !loading, movies.isEmpty {
@@ -29,7 +37,7 @@ struct AllMoviesView: View {
             }
         }
         .background(Theme.background)
-        .navigationTitle(total > 0 ? "Tutti i film (\(total))" : "Tutti i film")
+        .navigationTitle("Film")
         .searchable(text: $search, prompt: "Cerca nei tuoi film")
         .toolbar {
             Menu {

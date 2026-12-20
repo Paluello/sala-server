@@ -20,29 +20,33 @@ struct LoginView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Sala")
                         .font(.system(size: 44, weight: .bold))
-                    Text("Entra con il tuo account Jellyfin per vedere i tuoi film.")
+                    Text("I tuoi film, dal tuo server Jellyfin. Entra con lo stesso account che usi in Jellyfin.")
                         .foregroundStyle(Theme.secondaryText)
                 }
 
-                VStack(spacing: 12) {
-                    field("Indirizzo del server", text: $address, hint: "es. 192.168.1.171:8899")
-                        .textContentType(.URL)
-                        .keyboardType(.URL)
-                        .focused($focus, equals: .address)
-                        .submitLabel(.next)
-                        .onSubmit { focus = .username }
-                    field("Nome utente", text: $username)
-                        .textContentType(.username)
-                        .focused($focus, equals: .username)
-                        .submitLabel(.next)
-                        .onSubmit { focus = .password }
-                    SecureField("Password", text: $password)
-                        .textContentType(.password)
-                        .focused($focus, equals: .password)
-                        .submitLabel(.go)
-                        .onSubmit(submit)
-                        .padding(14)
-                        .background(Theme.panel, in: .rect(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 16) {
+                    labeled("Indirizzo del server") {
+                        TextField("Indirizzo del server", text: $address, prompt: Text("http://192.168.1.10:8096"))
+                            .textContentType(.URL)
+                            .keyboardType(.URL)
+                            .focused($focus, equals: .address)
+                            .submitLabel(.next)
+                            .onSubmit { focus = .username }
+                    }
+                    labeled("Nome utente") {
+                        TextField("Nome utente", text: $username, prompt: Text("Il tuo utente Jellyfin"))
+                            .textContentType(.username)
+                            .focused($focus, equals: .username)
+                            .submitLabel(.next)
+                            .onSubmit { focus = .password }
+                    }
+                    labeled("Password") {
+                        SecureField("Password", text: $password)
+                            .textContentType(.password)
+                            .focused($focus, equals: .password)
+                            .submitLabel(.go)
+                            .onSubmit(submit)
+                    }
                 }
 
                 if let error {
@@ -68,6 +72,7 @@ struct LoginView: View {
                     .padding(.vertical, 14)
                 }
                 .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
                 .foregroundStyle(.black)
                 .disabled(working || address.isEmpty || username.isEmpty)
             }
@@ -77,9 +82,10 @@ struct LoginView: View {
         .onAppear { focus = address.isEmpty ? .address : .password }
     }
 
-    private func field(_ title: String, text: Binding<String>, hint: String? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            TextField(title, text: text, prompt: Text(hint ?? title))
+    private func labeled<Field: View>(_ title: String, @ViewBuilder field: () -> Field) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.secondaryText)
+            field()
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .padding(14)

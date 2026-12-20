@@ -29,12 +29,12 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
 /// Tabs at the top on iPad (they turn into a sidebar on request), like the Apple TV and Music apps.
 struct MainView: View {
     @Environment(AppModel.self) private var model
-    @State private var tab: SidebarItem = Demo.isOn ? (SidebarItem(rawValue: Demo.route) ?? .home) : .home
     @State private var homePath = NavigationPath()
     @State private var allPath = NavigationPath()
 
     var body: some View {
-        TabView(selection: $tab) {
+        @Bindable var model = model
+        TabView(selection: $model.tab) {
             Tab(SidebarItem.home.title, systemImage: SidebarItem.home.icon, value: .home) {
                 NavigationStack(path: $homePath) {
                     HomeView().movieDestination()
@@ -58,9 +58,11 @@ struct MainView: View {
                 NavigationStack { RequestsView() }
             }
             .badge(model.activeRequests)
+            // Only in the sidebar: the tab bar has no room for it on iPad in portrait. Home has a gear button.
             Tab(SidebarItem.settings.title, systemImage: SidebarItem.settings.icon, value: .settings) {
                 NavigationStack { SettingsView() }
             }
+            .defaultVisibility(.hidden, for: .tabBar)
         }
         .tabViewStyle(.sidebarAdaptable)
     }

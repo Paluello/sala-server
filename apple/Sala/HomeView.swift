@@ -46,6 +46,16 @@ struct HomeView: View {
         .refreshable { await load() }
         .task(id: model.libraryVersion) { await load() }
         .overlay { if !loaded { ProgressView() } }
+        .overlay(alignment: .topTrailing) {
+            Button { model.tab = .settings } label: {
+                Image(systemName: "gearshape").font(.title3).frame(width: 44, height: 44)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .padding(.trailing, Theme.margin)
+            .padding(.top, 8)
+            .accessibilityLabel("Impostazioni")
+        }
     }
 
     private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

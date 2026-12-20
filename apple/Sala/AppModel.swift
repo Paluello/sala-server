@@ -20,6 +20,7 @@ final class AppModel {
 
     /// Bumped after playback stops, so lists reload their "continua a guardare" state.
     var libraryVersion = 0
+    var tab: SidebarItem = Demo.isOn ? (SidebarItem(rawValue: Demo.route) ?? .home) : .home
     /// Bumped after a new request, so "In arrivo" reloads at once.
     var requestsVersion = 0
     /// Films on their way, for the badge on "In arrivo".

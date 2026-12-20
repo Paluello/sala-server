@@ -39,7 +39,14 @@ final class AppModel {
     }
 
     func login(address: String, username: String, password: String) async throws {
-        let (client, _) = try await JellyfinClient.connect(input: address, identity: identity, transport: URLSessionTransport())
+        let client: JellyfinClient
+        do {
+            (client, _) = try await JellyfinClient.connect(input: address, identity: identity, transport: URLSessionTransport())
+        } catch SalaError.serverUnreachable {
+            // The first request on a LAN address makes iOS ask for "Rete locale" and fails meanwhile: try again once.
+            try await Task.sleep(for: .seconds(2))
+            (client, _) = try await JellyfinClient.connect(input: address, identity: identity, transport: URLSessionTransport())
+        }
         let session = try await client.authenticate(username: username, password: password)
         try? store.save(session)
         use(session)
@@ -65,6 +72,9 @@ final class AppModel {
     }
 
     func message(for error: Error) -> String {
-        (error as? SalaError)?.message ?? error.localizedDescription
+        if case .serverUnreachable? = error as? SalaError {
+            return "Non riesco a raggiungere il server. Controlla che l'iPad sia sul Wi-Fi di casa e che Sala sia attiva in Impostazioni › Privacy e sicurezza › Rete locale."
+        }
+        return (error as? SalaError)?.message ?? error.localizedDescription
     }
 }

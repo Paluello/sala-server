@@ -27,6 +27,7 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
 }
 
 /// Tabs at the top on iPad (they turn into a sidebar on request), like the Apple TV and Music apps.
+/// Settings are a tab of their own, never a button on Home.
 struct MainView: View {
     @Environment(AppModel.self) private var model
     @State private var homePath = NavigationPath()
@@ -51,18 +52,18 @@ struct MainView: View {
                     AllMoviesView().movieDestination()
                 }
             }
-            Tab(SidebarItem.discover.title, systemImage: SidebarItem.discover.icon, value: .discover) {
-                NavigationStack { DiscoverView() }
-            }
             Tab(SidebarItem.requests.title, systemImage: SidebarItem.requests.icon, value: .requests) {
                 NavigationStack { RequestsView() }
             }
             .badge(model.activeRequests)
-            // Only in the sidebar: the tab bar has no room for it on iPad in portrait. Home has a gear button.
             Tab(SidebarItem.settings.title, systemImage: SidebarItem.settings.icon, value: .settings) {
                 NavigationStack { SettingsView() }
             }
-            .defaultVisibility(.hidden, for: .tabBar)
+            // "Aggiungi" is a search for films you do not have: it sits apart at the end of the bar,
+            // as search does in Disney+ and Prime Video, so every tab fits with the iPad upright.
+            Tab(SidebarItem.discover.title, systemImage: "magnifyingglass", value: .discover, role: .search) {
+                NavigationStack { DiscoverView() }
+            }
         }
         .tabViewStyle(.sidebarAdaptable)
     }

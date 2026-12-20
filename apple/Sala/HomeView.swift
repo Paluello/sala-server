@@ -13,6 +13,8 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 36) {
                 if let hero = resume.first ?? latest.first {
                     HeroView(movie: hero)
+                } else if !loaded {
+                    HomeSkeleton()
                 }
                 if !resume.isEmpty {
                     row("Continua a guardare") {
@@ -45,17 +47,6 @@ struct HomeView: View {
         .toolbar(.hidden, for: .navigationBar)
         .refreshable { await load() }
         .task(id: model.libraryVersion) { await load() }
-        .overlay { if !loaded { ProgressView() } }
-        .overlay(alignment: .topTrailing) {
-            Button { model.tab = .settings } label: {
-                Image(systemName: "gearshape").font(.title3).frame(width: 44, height: 44)
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .padding(.trailing, Theme.margin)
-            .padding(.top, 8)
-            .accessibilityLabel("Impostazioni")
-        }
     }
 
     private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -77,6 +68,7 @@ struct HomeView: View {
             (resume, latest) = try await (r, l)
             error = nil
         } catch is CancellationError {
+            // The tab was left halfway: the .task runs again when it comes back.
             return
         } catch {
             self.error = model.message(for: error)
@@ -92,15 +84,16 @@ struct HeroView: View {
 
     var body: some View {
         NavigationLink(value: movie) {
-            BackdropImage(url: model.backdropURL(movie), title: movie.title)
-                .frame(height: 520)
-                .overlay {
-                    LinearGradient(stops: [.init(color: .black.opacity(0.45), location: 0),
-                                           .init(color: .clear, location: 0.25),
-                                           .init(color: .clear, location: 0.45),
-                                           .init(color: .black, location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
-                }
+            StretchyHeader(height: 520) {
+                BackdropImage(url: model.backdropURL(movie), title: movie.title, fallback: model.posterURL(movie, width: 800))
+                    .overlay {
+                        LinearGradient(stops: [.init(color: .black.opacity(0.45), location: 0),
+                                               .init(color: .clear, location: 0.25),
+                                               .init(color: .clear, location: 0.45),
+                                               .init(color: .black, location: 1)],
+                                       startPoint: .top, endPoint: .bottom)
+                    }
+            }
                 .overlay(alignment: .bottomLeading) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(movie.canResume ? "CONTINUA A GUARDARE" : "NUOVO NELLA LIBRERIA")
@@ -153,5 +146,29 @@ enum MovieFacts {
         if movie.durationSeconds > 0 { parts.append(Format.duration(movie.durationSeconds)) }
         if let genres = movie.genres, !genres.isEmpty { parts.append(genres.prefix(2).joined(separator: ", ")) }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// The shape of Home while it loads: a dark hero and two rows of grey cards.
+struct HomeSkeleton: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 36) {
+            Rectangle().fill(Theme.panel.opacity(0.5)).frame(height: 520)
+            ForEach(0..<2, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 14) {
+                    RoundedRectangle(cornerRadius: 4).fill(Theme.panel).frame(width: 220, height: 22)
+                    HStack(spacing: 18) {
+                        ForEach(0..<6, id: \.self) { _ in
+                            RoundedRectangle(cornerRadius: 8).fill(Theme.panel).frame(width: 156, height: 234)
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.margin)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .modifier(Pulse())
+        .accessibilityLabel("Caricamento")
     }
 }

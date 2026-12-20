@@ -9,11 +9,35 @@ struct Track: Identifiable, Hashable {
     let name: String
 }
 
+/// How big the subtitles are drawn. VLC measures it backwards: a smaller number means bigger text.
+enum SubtitleSize: String, CaseIterable {
+    case small, normal, large, huge
+
+    var label: String {
+        switch self {
+        case .small: "Piccoli"
+        case .normal: "Normali"
+        case .large: "Grandi"
+        case .huge: "Molto grandi"
+        }
+    }
+
+    var vlcValue: Int {
+        switch self {
+        case .small: 20
+        case .normal: 16
+        case .large: 12
+        case .huge: 9
+        }
+    }
+}
+
 /// Wraps VLCMediaPlayer and reads its state twice a second: simpler and sturdier than the delegate.
 @MainActor
 @Observable
 final class VLCController {
     let player = VLCMediaPlayer()
+    let request: PlaybackRequest
     var isPlaying = false
     var isBuffering = true
     var time: Double = 0
@@ -28,6 +52,12 @@ final class VLCController {
     var fillScreen = false
     /// Seconds; positive shows the subtitles later.
     var subtitleDelay: Double = 0
+    private(set) var quality: StreamQuality
+    var subtitleSize: SubtitleSize {
+        didSet { UserDefaults.standard.set(subtitleSize.rawValue, forKey: "subtitleSize") }
+    }
+    /// The Jellyfin audio track a converted stream carries (it holds only one).
+    private(set) var convertedAudio: Int?
 
     static let rates: [Float] = [0.75, 1, 1.25, 1.5, 2]
 
@@ -36,28 +66,49 @@ final class VLCController {
     @ObservationIgnored private var lastTimeMs: Int32 = -1
     @ObservationIgnored private var stalledTicks = 0
     @ObservationIgnored private let reporter: PlaybackReporter
-    @ObservationIgnored private let fallbackLength: Double
-    @ObservationIgnored private let externalSubtitles: [URL]
-    @ObservationIgnored private let audioNames: [String]
-    @ObservationIgnored private let subtitleNames: [String]
     @ObservationIgnored private var viewSize: CGSize = .zero
+    @ObservationIgnored private var subtitleNames: [String] = []
+    /// After the stream is reopened, the subtitle to turn back on once VLC lists it again.
+    @ObservationIgnored private var subtitleToRestore: String?
+    @ObservationIgnored private let audioStreams: [MediaStream]
 
     init(request: PlaybackRequest, reporter: PlaybackReporter) {
+        self.request = request
         self.reporter = reporter
-        self.fallbackLength = request.movie.durationSeconds
-        self.externalSubtitles = request.externalSubtitles
-        // Jellyfin's names ("Italiano - AC3 5.1") are clearer than the file's ("Track 1"):
-        // VLC lists audio in file order, then the subtitles inside the file, then the ones loaded from outside.
-        self.audioNames = request.source.audio.sorted { $0.index < $1.index }.map(Self.name)
-        self.subtitleNames = (request.source.embeddedSubtitles + request.source.externalSubtitles).map(Self.name)
-        let media = VLCMedia(url: request.url)
-        media.addOption(":network-caching=3000")
-        if request.startSeconds > 0 {
-            media.addOption(":start-time=\(Int(request.startSeconds))")
-        }
-        player.media = media
-        time = request.startSeconds
+        self.quality = request.quality
+        self.subtitleSize = SubtitleSize(rawValue: UserDefaults.standard.string(forKey: "subtitleSize") ?? "") ?? .normal
+        self.audioStreams = request.source.audio.sorted { $0.index < $1.index }
+        let preferred = audioStreams.first { $0.isDefault == true } ?? audioStreams.first
+        self.convertedAudio = preferred?.index
         length = request.movie.durationSeconds
+        open(at: request.startSeconds)
+    }
+
+    // MARK: - Opening and closing
+
+    private func open(at seconds: Double) {
+        let url = request.url(quality: quality, audioStreamIndex: quality.isConverted ? convertedAudio : nil)
+        let media = VLCMedia(url: url)
+        media.addOption(":network-caching=3000")
+        media.addOption(":freetype-rel-fontsize=\(subtitleSize.vlcValue)")
+        if seconds > 0 { media.addOption(":start-time=\(Int(seconds))") }
+        player.media = media
+        reporter.method = quality.isConverted ? "Transcode" : "DirectPlay"
+        // Jellyfin's names ("Italiano - AC3 5.1") are clearer than the file's ("Track 1"). VLC lists the
+        // subtitles inside the file first, then the files added beside it.
+        let files = request.subtitleFiles(quality: quality)
+        subtitleNames = (quality.isConverted ? [] : request.source.embeddedSubtitles).map(Self.name) + files.map(Self.name)
+        time = seconds
+        lastTimeMs = -1
+        stalledTicks = 0
+        isBuffering = true
+        failed = false
+    }
+
+    private func addSubtitleFiles() {
+        for stream in request.subtitleFiles(quality: quality) {
+            player.addPlaybackSlave(request.subtitleURL(stream), type: .subtitle, enforce: false)
+        }
     }
 
     func attach(to view: UIView) {
@@ -66,9 +117,7 @@ final class VLCController {
 
     func start() {
         player.play()
-        for url in externalSubtitles {
-            player.addPlaybackSlave(url, type: .subtitle, enforce: false)
-        }
+        addSubtitleFiles()
         reporter.start(seconds: time)
         UIApplication.shared.isIdleTimerDisabled = true
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -81,6 +130,7 @@ final class VLCController {
         timer?.invalidate()
         timer = nil
         reporter.stop(seconds: time)
+        if quality.isConverted { reporter.stopConversion() }
         UIApplication.shared.isIdleTimerDisabled = false
         nonisolated(unsafe) let player = player
         player.pause()
@@ -88,6 +138,90 @@ final class VLCController {
             player.stop()
             player.drawable = nil
         }
+    }
+
+    /// Opens the stream again where it was, after a change only a new stream can make.
+    private func reopen() {
+        let at = time
+        subtitleToRestore = subtitleTracks.first { $0.id == currentSubtitle }?.name
+        player.stop()
+        open(at: at)
+        player.play()
+        addSubtitleFiles()
+        if rate != 1 { player.rate = rate }
+        applyFill()
+        reporter.progress(seconds: at, paused: false)
+    }
+
+    // MARK: - Controls
+
+    func togglePlay() {
+        if player.isPlaying { player.pause() } else { player.play() }
+        reporter.progress(seconds: time, paused: player.isPlaying)
+    }
+
+    func seek(to seconds: Double) {
+        let target = max(0, min(seconds, length > 0 ? length - 1 : seconds))
+        player.time = VLCTime(int: Int32(target * 1000))
+        time = target
+    }
+
+    func skip(_ delta: Double) { seek(to: time + delta) }
+
+    func setQuality(_ value: StreamQuality) {
+        guard value != quality else { return }
+        if !quality.isConverted, let position = audioTracks.firstIndex(where: { $0.id == currentAudio }),
+           position < audioStreams.count {
+            convertedAudio = audioStreams[position].index   // keep the language you were listening to
+        }
+        if quality.isConverted { reporter.stopConversion() }
+        quality = value
+        reopen()
+    }
+
+    /// The audio choices: VLC's tracks for the original file; Jellyfin's for a converted stream,
+    /// which carries one track, so a change asks Jellyfin for a new stream.
+    var audioChoices: [Track] {
+        guard quality.isConverted else { return audioTracks }
+        return audioStreams.map { Track(id: Int32($0.index), name: Self.name($0)) }
+    }
+
+    var selectedAudio: Int32 {
+        quality.isConverted ? Int32(convertedAudio ?? -1) : currentAudio
+    }
+
+    func chooseAudio(_ id: Int32) {
+        if quality.isConverted {
+            guard Int(id) != convertedAudio else { return }
+            reporter.stopConversion()
+            convertedAudio = Int(id)
+            reopen()
+        } else {
+            player.currentAudioTrackIndex = id
+            currentAudio = id
+        }
+    }
+
+    func selectSubtitle(_ id: Int32) {
+        player.currentVideoSubTitleIndex = id
+        currentSubtitle = id
+        subtitleToRestore = nil
+    }
+
+    func setSubtitleSize(_ size: SubtitleSize) {
+        guard size != subtitleSize else { return }
+        subtitleSize = size
+        let selector = NSSelectorFromString("setTextRendererFontSize:")
+        if player.responds(to: selector) {
+            player.perform(selector, with: NSNumber(value: size.vlcValue))
+        } else {
+            reopen()   // older VLCKit: the size is read when the stream opens
+        }
+    }
+
+    func shiftSubtitles(by seconds: Double) {
+        subtitleDelay = seconds == 0 ? 0 : subtitleDelay + seconds
+        player.currentVideoSubTitleDelay = Int(subtitleDelay * 1_000_000)
     }
 
     func setRate(_ value: Float) {
@@ -116,33 +250,7 @@ final class VLCController {
         }
     }
 
-    func shiftSubtitles(by seconds: Double) {
-        subtitleDelay = seconds == 0 ? 0 : subtitleDelay + seconds
-        player.currentVideoSubTitleDelay = Int(subtitleDelay * 1_000_000)
-    }
-
-    func togglePlay() {
-        if player.isPlaying { player.pause() } else { player.play() }
-        reporter.progress(seconds: time, paused: player.isPlaying)
-    }
-
-    func seek(to seconds: Double) {
-        let target = max(0, min(seconds, length > 0 ? length - 1 : seconds))
-        player.time = VLCTime(int: Int32(target * 1000))
-        time = target
-    }
-
-    func skip(_ delta: Double) { seek(to: time + delta) }
-
-    func selectAudio(_ id: Int32) {
-        player.currentAudioTrackIndex = id
-        currentAudio = id
-    }
-
-    func selectSubtitle(_ id: Int32) {
-        player.currentVideoSubTitleIndex = id
-        currentSubtitle = id
-    }
+    // MARK: - Reading VLC
 
     private func tick() {
         let state = player.state
@@ -160,15 +268,19 @@ final class VLCController {
             stalledTicks += 1
         }
         isBuffering = (lastTimeMs <= 0 && !failed) || stalledTicks >= 2
-        if let mediaLength = player.media?.length.intValue, mediaLength > 0 {
+        if !quality.isConverted, let mediaLength = player.media?.length.intValue, mediaLength > 0 {
             length = Double(mediaLength) / 1000
         } else if length == 0 {
-            length = fallbackLength
+            length = request.movie.durationSeconds
         }
-        audioTracks = Self.tracks(names: player.audioTrackNames, ids: player.audioTrackIndexes, better: audioNames)
+        audioTracks = Self.tracks(names: player.audioTrackNames, ids: player.audioTrackIndexes,
+                                  better: quality.isConverted ? [] : audioStreams.map(Self.name))
         subtitleTracks = Self.tracks(names: player.videoSubTitlesNames, ids: player.videoSubTitlesIndexes, better: subtitleNames)
         currentAudio = player.currentAudioTrackIndex
         currentSubtitle = player.currentVideoSubTitleIndex
+        if let wanted = subtitleToRestore, let track = subtitleTracks.first(where: { $0.name == wanted }) {
+            selectSubtitle(track.id)
+        }
         if Date().timeIntervalSince(lastReport) > 10 {
             lastReport = Date()
             reporter.progress(seconds: time, paused: !isPlaying)
@@ -182,11 +294,11 @@ final class VLCController {
             guard let number = id as? NSNumber, number.int32Value >= 0 else { return nil }
             return Track(id: number.int32Value, name: (name as? String) ?? "Traccia \(number)")
         }
-        guard found.count == better.count else { return found }
+        guard !better.isEmpty, found.count == better.count else { return found }
         return zip(found, better).map { Track(id: $0.id, name: $1) }
     }
 
-    private static func name(_ stream: MediaStream) -> String {
+    static func name(_ stream: MediaStream) -> String {
         if let title = stream.displayTitle, !title.isEmpty { return title }
         if let language = stream.language { return Locale.current.localizedString(forLanguageCode: language)?.capitalized ?? language }
         return stream.codec?.uppercased() ?? "Traccia \(stream.index)"
@@ -208,13 +320,30 @@ struct VLCVideoView: UIViewRepresentable {
     func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
+/// The panels that open from the bar under the timeline, one per subject, like Prime Video.
+enum PlayerPanel: String, Identifiable {
+    case audio, subtitles, quality, speed
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .audio: "Audio"
+        case .subtitles: "Sottotitoli"
+        case .quality: "Qualità"
+        case .speed: "Velocità"
+        }
+    }
+}
+
 struct VLCPlayerScreen: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
     let request: PlaybackRequest
     @State private var controller: VLCController
     @State private var showControls = true
     @State private var scrubbing: Double?
     @State private var hideTask: Task<Void, Never>?
+    @State private var panel: PlayerPanel?
 
     init(request: PlaybackRequest, client: JellyfinClient) {
         self.request = request
@@ -229,11 +358,15 @@ struct VLCPlayerScreen: View {
                 .allowsHitTesting(false)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { controller.viewResized($0) }
 
-            // A clear layer above the picture catches the taps that show and hide the controls.
+            // A clear layer above the picture: a tap shows or hides the controls, a pinch fills or fits the screen.
             Color.clear
                 .contentShape(.rect)
                 .ignoresSafeArea()
-                .onTapGesture { toggleControls() }
+                .onTapGesture { backgroundTapped() }
+                .gesture(MagnifyGesture().onEnded { value in
+                    if value.magnification > 1.1 { controller.setFill(true) }
+                    if value.magnification < 0.9 { controller.setFill(false) }
+                })
 
             if controller.isBuffering && !controller.failed {
                 ProgressView().controlSize(.large).tint(.white).allowsHitTesting(false)
@@ -242,12 +375,18 @@ struct VLCPlayerScreen: View {
                 ContentUnavailableView {
                     Label("Non riesco ad aprire il file", systemImage: "exclamationmark.triangle")
                 } description: {
-                    Text("Controlla che il server sia raggiungibile e riprova.")
+                    Text(controller.quality.isConverted
+                         ? "Jellyfin non riesce a convertirlo. Prova la qualità Originale."
+                         : "Controlla che il server sia raggiungibile e riprova.")
                 } actions: {
                     Button("Chiudi", action: close).buttonStyle(.borderedProminent)
                 }
             }
             if showControls { controls.transition(.opacity) }
+            if let panel {
+                panelView(panel)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
         }
         .statusBarHidden(!showControls)
         .persistentSystemOverlays(showControls ? .automatic : .hidden)
@@ -258,12 +397,13 @@ struct VLCPlayerScreen: View {
         .onChange(of: controller.ended) { _, ended in if ended { close() } }
     }
 
+    // MARK: - Controls
+
     private var controls: some View {
         ZStack {
-            LinearGradient(colors: [.black.opacity(0.7), .clear, .clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.black.opacity(0.7), .clear, .clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
-                .contentShape(.rect)
-                .onTapGesture { toggleControls() }
+                .allowsHitTesting(false)
 
             VStack {
                 HStack(spacing: 14) {
@@ -277,15 +417,6 @@ struct VLCPlayerScreen: View {
                     .accessibilityLabel("Chiudi")
                     Text(request.movie.title).font(.headline).lineLimit(1)
                     Spacer()
-                    Button { controller.setFill(!controller.fillScreen); scheduleHide() } label: {
-                        Image(systemName: controller.fillScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                            .font(.title3)
-                            .frame(width: 44, height: 44)
-                            .contentShape(.rect)
-                    }
-                    .accessibilityLabel(controller.fillScreen ? "Mostra tutto il video" : "Riempi lo schermo")
-                    trackMenu
-                    settingsMenu
                 }
                 Spacer()
                 HStack(spacing: 56) {
@@ -325,6 +456,7 @@ struct VLCPlayerScreen: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.8))
                 }
+                bottomBar.padding(.top, 6)
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 16)
@@ -333,71 +465,221 @@ struct VLCPlayerScreen: View {
         .buttonStyle(.plain)
     }
 
-    private var trackMenu: some View {
-        Menu {
-            Picker("Audio", selection: Binding(get: { controller.currentAudio },
-                                               set: { controller.selectAudio($0); scheduleHide() })) {
-                ForEach(controller.audioTracks) { Text($0.name).tag($0.id) }
+    private var bottomBar: some View {
+        HStack(spacing: 8) {
+            barButton(.audio, "Audio", "speaker.wave.2")
+            barButton(.subtitles, "Sottotitoli", controller.currentSubtitle >= 0 ? "captions.bubble.fill" : "captions.bubble")
+            barButton(.quality, "Qualità · \(controller.quality.label)", "dial.medium")
+            barButton(.speed, controller.rate == 1 ? "Velocità" : "Velocità · \(Self.rateText(controller.rate))", "gauge.with.dots.needle.67percent")
+            Spacer()
+            Button { controller.setFill(!controller.fillScreen); scheduleHide() } label: {
+                Label(controller.fillScreen ? "Mostra tutto" : "Riempi lo schermo",
+                      systemImage: controller.fillScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, 12)
+                    .frame(height: 40)
+                    .contentShape(.rect)
             }
-            .pickerStyle(.inline)
-            Picker("Sottotitoli", selection: Binding(get: { controller.currentSubtitle },
-                                                     set: { controller.selectSubtitle($0); scheduleHide() })) {
-                Text("Nessuno").tag(Int32(-1))
-                ForEach(controller.subtitleTracks) { Text($0.name).tag($0.id) }
-            }
-            .pickerStyle(.inline)
-            if controller.currentSubtitle >= 0 {
-                Section("Sincronia sottotitoli: \(Self.delayText(controller.subtitleDelay))") {
-                    Button("Anticipa di 0,5 s", systemImage: "backward") { controller.shiftSubtitles(by: -0.5) }
-                    Button("Ritarda di 0,5 s", systemImage: "forward") { controller.shiftSubtitles(by: 0.5) }
-                    if controller.subtitleDelay != 0 {
-                        Button("Azzera", systemImage: "arrow.counterclockwise") { controller.shiftSubtitles(by: 0) }
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: "captions.bubble").font(.title3).frame(width: 44, height: 44).contentShape(.rect)
         }
-        .simultaneousGesture(TapGesture().onEnded { hideTask?.cancel() })
-        .accessibilityLabel("Audio e sottotitoli")
     }
 
-    private var settingsMenu: some View {
-        Menu {
-            Picker("Velocità", selection: Binding(get: { controller.rate },
-                                                  set: { controller.setRate($0); scheduleHide() })) {
-                ForEach(VLCController.rates, id: \.self) { Text(Self.rateText($0)).tag($0) }
+    private func barButton(_ target: PlayerPanel, _ title: String, _ icon: String) -> some View {
+        Button { open(target) } label: {
+            Label(title, systemImage: icon)
+                .font(.callout.weight(.medium))
+                .padding(.horizontal, 12)
+                .frame(height: 40)
+                .background(panel == target ? Color.white.opacity(0.2) : Color.clear, in: .capsule)
+                .contentShape(.capsule)
+        }
+        .accessibilityLabel(target.title)
+    }
+
+    // MARK: - Panels
+
+    private func panelView(_ which: PlayerPanel) -> some View {
+        HStack {
+            Spacer()
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(which.title).font(.title3.weight(.bold))
+                    Spacer()
+                    Button { withAnimation(.easeOut(duration: 0.2)) { panel = nil }; scheduleHide() } label: {
+                        Image(systemName: "xmark").font(.headline).frame(width: 36, height: 36)
+                            .background(.white.opacity(0.12), in: .circle).contentShape(.circle)
+                    }
+                    .accessibilityLabel("Chiudi il pannello")
+                }
+                .padding(.bottom, 12)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        switch which {
+                        case .audio: audioPanel
+                        case .subtitles: subtitlesPanel
+                        case .quality: qualityPanel
+                        case .speed: speedPanel
+                        }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .pickerStyle(.inline)
-            Picker("Immagine", selection: Binding(get: { controller.fillScreen },
-                                                  set: { controller.setFill($0); scheduleHide() })) {
-                Text("Mostra tutto il video").tag(false)
-                Text("Riempi lo schermo").tag(true)
-            }
-            .pickerStyle(.inline)
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: "gearshape").font(.title3).frame(width: 44, height: 44)
-                if controller.rate != 1 {
-                    Text(Self.rateText(controller.rate))
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 4)
-                        .background(Theme.accent, in: .capsule)
-                        .foregroundStyle(.black)
+            .padding(20)
+            .frame(width: 380)
+            .frame(maxHeight: 560)
+            .background(Color(white: 0.08).opacity(0.94), in: .rect(cornerRadius: 22))
+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.08)))
+            .padding(.trailing, 24)
+        }
+        .foregroundStyle(.white)
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var audioPanel: some View {
+        let choices = controller.audioChoices
+        if choices.isEmpty {
+            note("Le tracce audio compaiono appena il film parte.")
+        }
+        ForEach(choices) { track in
+            row(track.name, selected: track.id == controller.selectedAudio) { controller.chooseAudio(track.id) }
+        }
+        if controller.quality.isConverted {
+            note("Con la qualità \(controller.quality.label) cambiare lingua fa ripartire il film da dov'eri.")
+        }
+    }
+
+    @ViewBuilder private var subtitlesPanel: some View {
+        row("Nessuno", selected: controller.currentSubtitle < 0) { controller.selectSubtitle(-1) }
+        ForEach(controller.subtitleTracks) { track in
+            row(track.name, selected: track.id == controller.currentSubtitle) { controller.selectSubtitle(track.id) }
+        }
+        if controller.subtitleTracks.isEmpty {
+            note(request.source.subtitles.isEmpty
+                 ? "Jellyfin non ha sottotitoli per questo film."
+                 : "I sottotitoli compaiono appena il film parte.")
+        }
+        if controller.quality.isConverted, request.source.subtitles.contains(where: \.isGraphicSubtitle) {
+            note("I sottotitoli in immagini (Blu-ray) si vedono solo con la qualità Originale.")
+        }
+        section("Grandezza")
+        HStack(spacing: 8) {
+            ForEach(SubtitleSize.allCases, id: \.self) { size in
+                Button { controller.setSubtitleSize(size) } label: {
+                    Text(size.label)
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .background(size == controller.subtitleSize ? Theme.accent : Color.white.opacity(0.1), in: .rect(cornerRadius: 10))
+                        .foregroundStyle(size == controller.subtitleSize ? Color.black : Color.white)
+                        .contentShape(.rect)
                 }
             }
+        }
+        section("Sincronia")
+        HStack(spacing: 8) {
+            stepButton("minus") { controller.shiftSubtitles(by: -0.5) }
+                .accessibilityLabel("Anticipa di mezzo secondo")
+            Text(Self.delayText(controller.subtitleDelay))
+                .font(.callout.monospacedDigit())
+                .frame(maxWidth: .infinity)
+            stepButton("plus") { controller.shiftSubtitles(by: 0.5) }
+                .accessibilityLabel("Ritarda di mezzo secondo")
+            if controller.subtitleDelay != 0 {
+                Button("Azzera") { controller.shiftSubtitles(by: 0) }
+                    .font(.callout)
+                    .padding(.leading, 6)
+            }
+        }
+        note("Se i sottotitoli arrivano prima delle voci premi +, se arrivano dopo premi −.")
+    }
+
+    @ViewBuilder private var qualityPanel: some View {
+        ForEach(StreamQuality.allCases, id: \.self) { quality in
+            row(quality.label, detail: quality.detail, selected: quality == controller.quality) {
+                controller.setQuality(quality)
+                model.quality = quality
+            }
+        }
+        note("Originale è la migliore, ma serve una connessione veloce. Le altre fanno convertire il film a Jellyfin mentre lo guardi: utili fuori casa o se si blocca.")
+    }
+
+    @ViewBuilder private var speedPanel: some View {
+        ForEach(VLCController.rates, id: \.self) { rate in
+            row(rate == 1 ? "Normale" : Self.rateText(rate), selected: rate == controller.rate) { controller.setRate(rate) }
+        }
+    }
+
+    private func row(_ title: String, detail: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark")
+                    .font(.callout.weight(.bold))
+                    .foregroundStyle(Theme.accent)
+                    .opacity(selected ? 1 : 0)
+                    .frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body.weight(selected ? .semibold : .regular))
+                    if let detail { Text(detail).font(.caption).foregroundStyle(.white.opacity(0.6)) }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
+            .background(selected ? Color.white.opacity(0.08) : Color.clear, in: .rect(cornerRadius: 10))
             .contentShape(.rect)
         }
-        .simultaneousGesture(TapGesture().onEnded { hideTask?.cancel() })
-        .accessibilityLabel("Impostazioni di riproduzione")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
+
+    private func stepButton(_ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.headline).frame(width: 52, height: 40)
+                .background(.white.opacity(0.1), in: .rect(cornerRadius: 10))
+                .contentShape(.rect)
+        }
+    }
+
+    private func section(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(.caption.weight(.semibold))
+            .tracking(1)
+            .foregroundStyle(.white.opacity(0.55))
+            .padding(.top, 18)
+            .padding(.bottom, 6)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(.white.opacity(0.6))
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // MARK: - Behaviour
 
     private static func rateText(_ rate: Float) -> String {
         (rate == 1 ? "1" : rate.formatted(.number.precision(.fractionLength(0...2)))) + "×"
     }
 
     private static func delayText(_ seconds: Double) -> String {
-        seconds == 0 ? "a posto" : (seconds > 0 ? "+" : "") + seconds.formatted(.number.precision(.fractionLength(1))) + " s"
+        seconds == 0 ? "A tempo" : (seconds > 0 ? "+" : "") + seconds.formatted(.number.precision(.fractionLength(1))) + " s"
+    }
+
+    private func open(_ target: PlayerPanel) {
+        hideTask?.cancel()
+        withAnimation(.easeOut(duration: 0.2)) { panel = panel == target ? nil : target }
+    }
+
+    private func backgroundTapped() {
+        if panel != nil {
+            withAnimation(.easeOut(duration: 0.2)) { panel = nil }
+            scheduleHide()
+        } else {
+            toggleControls()
+        }
     }
 
     private func toggleControls() {
@@ -409,7 +691,7 @@ struct VLCPlayerScreen: View {
         hideTask?.cancel()
         hideTask = Task {
             try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, controller.isPlaying, scrubbing == nil else { return }
+            guard !Task.isCancelled, controller.isPlaying, scrubbing == nil, panel == nil else { return }
             withAnimation(.easeOut(duration: 0.3)) { showControls = false }
         }
     }

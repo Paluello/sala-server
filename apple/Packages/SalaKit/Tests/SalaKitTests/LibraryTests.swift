@@ -90,4 +90,24 @@ final class LibraryTests: XCTestCase {
         XCTAssertTrue(srt.path.hasSuffix("Stream.srt"))
         XCTAssertNotNil(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "api_key" })
     }
+
+    func testConvertedStreamAsksJellyfinForTheQuality() {
+        let url = JellyfinURLs.converted(session: testSession, deviceId: "dev-1", itemId: "m1", mediaSourceId: "src1",
+                                         playSessionId: "ps1", quality: .low, audioStreamIndex: 2)
+        XCTAssertEqual(url.path, "/Videos/m1/master.m3u8")
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
+        XCTAssertEqual(value("VideoBitrate"), "3000000")
+        XCTAssertEqual(value("MaxWidth"), "1280")
+        XCTAssertEqual(value("AudioStreamIndex"), "2")
+        XCTAssertEqual(value("PlaySessionId"), "ps1")
+        XCTAssertFalse(StreamQuality.original.isConverted)
+        XCTAssertTrue(StreamQuality.medium.isConverted)
+    }
+
+    func testOnlyTextSubtitlesCanBeServedAsFiles() {
+        XCTAssertTrue(MediaStream(index: 1, type: "Subtitle", codec: "subrip").isTextSubtitle)
+        XCTAssertFalse(MediaStream(index: 2, type: "Subtitle", codec: "PGSSUB").isTextSubtitle)
+        XCTAssertFalse(MediaStream(index: 3, type: "Audio", codec: "aac").isTextSubtitle)
+    }
 }

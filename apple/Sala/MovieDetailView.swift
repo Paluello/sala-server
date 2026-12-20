@@ -6,6 +6,8 @@ struct MovieDetailView: View {
     @State var movie: Movie
     @State private var error: String?
     @State private var playing: PlaybackRequest?
+    /// True until the full film (files, tracks) has arrived from Jellyfin.
+    @State private var loadingDetails = true
 
     init(movie: Movie) {
         _movie = State(initialValue: movie)
@@ -16,16 +18,17 @@ struct MovieDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                BackdropImage(url: model.backdropURL(movie), title: movie.title)
-                    .frame(height: 560)
-                    .overlay {
-                        LinearGradient(stops: [.init(color: .black.opacity(0.5), location: 0),
-                                               .init(color: .clear, location: 0.2),
-                                               .init(color: .clear, location: 0.4),
-                                               .init(color: .black, location: 1)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-                    .overlay(alignment: .bottomLeading) { header }
+                StretchyHeader(height: 560) {
+                    BackdropImage(url: model.backdropURL(movie), title: movie.title, fallback: model.posterURL(movie, width: 800))
+                        .overlay {
+                            LinearGradient(stops: [.init(color: .black.opacity(0.5), location: 0),
+                                                   .init(color: .clear, location: 0.2),
+                                                   .init(color: .clear, location: 0.4),
+                                                   .init(color: .black, location: 1)],
+                                           startPoint: .top, endPoint: .bottom)
+                        }
+                }
+                .overlay(alignment: .bottomLeading) { header }
 
                 VStack(alignment: .leading, spacing: 28) {
                     if let overview = movie.overview, !overview.isEmpty {
@@ -72,7 +75,12 @@ struct MovieDetailView: View {
             }
             actions.padding(.top, 6)
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                HStack(spacing: 12) {
+                    Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
+                    Button("Riprova") { Task { await reload() } }
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                }
             }
         }
         .frame(maxWidth: 720, alignment: .leading)
@@ -91,7 +99,16 @@ struct MovieDetailView: View {
     @ViewBuilder private var actions: some View {
         HStack(spacing: 12) {
             Button { play(from: movie.canResume ? movie.resumeSeconds : 0) } label: {
-                Label(movie.canResume ? "Riprendi" : "Guarda", systemImage: "play.fill")
+                Group {
+                    if source == nil, loadingDetails {
+                        HStack(spacing: 10) {
+                            ProgressView().tint(.black)
+                            Text(movie.canResume ? "Riprendi" : "Guarda")
+                        }
+                    } else {
+                        Label(movie.canResume ? "Riprendi" : "Guarda", systemImage: "play.fill")
+                    }
+                }
                     .font(.headline)
                     .padding(.horizontal, 22)
                     .padding(.vertical, 12)
@@ -113,20 +130,17 @@ struct MovieDetailView: View {
                 .tint(.white)
             }
         }
-        .disabled(source == nil)
+        .disabled(source == nil && !loadingDetails)
     }
 
     private func play(from seconds: Double) {
+        if source == nil, loadingDetails { return }
         guard let source, let session = model.session else {
             error = "Questo film non ha un file da riprodurre."
             return
         }
-        let url = JellyfinURLs.directStream(session: session, deviceId: model.identity.deviceId, itemId: movie.id,
-                                            mediaSourceId: source.id, container: source.container)
-        let subtitles = source.externalSubtitles.map {
-            JellyfinURLs.externalSubtitle(session: session, itemId: movie.id, mediaSourceId: source.id, stream: $0)
-        }
-        playing = PlaybackRequest(movie: movie, source: source, url: url, startSeconds: seconds, externalSubtitles: subtitles)
+        playing = PlaybackRequest(movie: movie, source: source, session: session, deviceId: model.identity.deviceId,
+                                  startSeconds: seconds, quality: model.quality)
     }
 
     private func playbackEnded() {
@@ -138,14 +152,23 @@ struct MovieDetailView: View {
         }
     }
 
+    /// Tries twice before showing an error: on a slow connection the first answer often just arrives late.
     private func reload() async {
         guard let client = model.client, let session = model.session else { return }
-        do {
-            movie = try await client.movie(userId: session.userId, id: movie.id)
-            error = nil
-        } catch is CancellationError {
-        } catch {
-            self.error = model.message(for: error)
+        loadingDetails = true
+        error = nil
+        defer { loadingDetails = false }
+        for attempt in 0..<2 {
+            do {
+                movie = try await client.movie(userId: session.userId, id: movie.id)
+                error = nil
+                return
+            } catch is CancellationError {
+                return
+            } catch {
+                if attempt == 1 { self.error = model.message(for: error) }
+                try? await Task.sleep(for: .seconds(1))
+            }
         }
     }
 }

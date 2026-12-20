@@ -1,0 +1,65 @@
+import Foundation
+
+/// How the film reaches the iPad. Original sends the file as it is (best picture, the NAS only reads it);
+/// the others ask Jellyfin to convert it while you watch, lighter for a slow or distant connection.
+public enum StreamQuality: String, Sendable, CaseIterable, Codable {
+    case original, high, medium, low
+
+    public var label: String {
+        switch self {
+        case .original: "Originale"
+        case .high: "Alta"
+        case .medium: "Media"
+        case .low: "Bassa"
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .original: "Il file così com'è, senza conversioni"
+        case .high: "1080p, circa 20 Mbps"
+        case .medium: "1080p, circa 8 Mbps"
+        case .low: "720p, circa 3 Mbps"
+        }
+    }
+
+    public var isConverted: Bool { self != .original }
+
+    var videoBitrate: Int {
+        switch self {
+        case .original: 0
+        case .high: 20_000_000
+        case .medium: 8_000_000
+        case .low: 3_000_000
+        }
+    }
+
+    var maxWidth: Int { self == .low ? 1280 : 1920 }
+}
+
+extension JellyfinURLs {
+    /// A stream Jellyfin converts on the fly (HLS), at the quality asked, with one audio track.
+    public static func converted(session: JellyfinSession, deviceId: String, itemId: String, mediaSourceId: String,
+                                 playSessionId: String, quality: StreamQuality, audioStreamIndex: Int?) -> URL {
+        var query: [(String, String)] = [
+            ("DeviceId", deviceId), ("MediaSourceId", mediaSourceId), ("PlaySessionId", playSessionId),
+            ("api_key", session.accessToken),
+            ("VideoCodec", "h264,hevc"), ("AudioCodec", "aac,ac3,eac3"),
+            ("VideoBitrate", String(quality.videoBitrate)), ("AudioBitrate", "384000"),
+            ("MaxWidth", String(quality.maxWidth)), ("TranscodingMaxAudioChannels", "6"),
+            ("SegmentContainer", "mp4"), ("MinSegments", "1"), ("BreakOnNonKeyFrames", "true"),
+        ]
+        if let audioStreamIndex { query.append(("AudioStreamIndex", String(audioStreamIndex))) }
+        return build(session, "Videos/\(itemId)/master.m3u8", query)
+    }
+}
+
+extension JellyfinClient {
+    /// Ends a conversion on the NAS, so it stops working for a stream nobody watches.
+    public func stopConversion(deviceId: String, playSessionId: String) async throws {
+        try await send(request("DELETE", "Videos/ActiveEncodings", query: [
+            URLQueryItem(name: "DeviceId", value: deviceId),
+            URLQueryItem(name: "PlaySessionId", value: playSessionId),
+        ]))
+    }
+}

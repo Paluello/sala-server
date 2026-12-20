@@ -104,6 +104,14 @@ public enum JellyfinURLs {
         ])
     }
 
+    /// A subtitle that Jellyfin keeps in its own file next to the film (.srt, .ass…), so VLC can load it beside the video.
+    public static func externalSubtitle(session: JellyfinSession, itemId: String, mediaSourceId: String, stream: MediaStream) -> URL {
+        let codec = stream.codec?.lowercased() ?? ""
+        let format = ["ass", "ssa", "vtt"].contains(codec) ? codec : "srt"
+        return build(session, "Videos/\(itemId)/\(mediaSourceId)/Subtitles/\(stream.index)/0/Stream.\(format)",
+                     [("api_key", session.accessToken)])
+    }
+
     static func build(_ session: JellyfinSession, _ path: String, _ query: [(String, String)]) -> URL {
         var components = URLComponents(url: session.baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         components.queryItems = query.map { URLQueryItem(name: $0.0, value: $0.1) }

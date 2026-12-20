@@ -34,7 +34,7 @@ struct MovieDetailView: View {
                             .lineSpacing(3)
                             .frame(maxWidth: 680, alignment: .leading)
                     }
-                    if let source { FileInfo(source: source, preference: model.playerPreference) }
+                    if let source { FileInfo(source: source) }
                 }
                 .padding(.horizontal, Theme.margin)
                 .padding(.top, 8)
@@ -112,40 +112,21 @@ struct MovieDetailView: View {
                 .buttonBorderShape(.capsule)
                 .tint(.white)
             }
-            Menu {
-                ForEach(PlayerKind.allCases, id: \.self) { kind in
-                    Button("Guarda con \(kind.label)") { play(from: movie.canResume ? movie.resumeSeconds : 0, force: kind) }
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.headline)
-                    .frame(width: 22, height: 22)
-                    .padding(12)
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.circle)
-            .tint(.white)
-            .accessibilityLabel("Scegli il player")
         }
         .disabled(source == nil)
     }
 
-    private func play(from seconds: Double, force: PlayerKind? = nil) {
+    private func play(from seconds: Double) {
         guard let source, let session = model.session else {
             error = "Questo film non ha un file da riprodurre."
             return
         }
-        let kind = force ?? PlayerChoice.decide(source, preference: model.playerPreference).kind
         let url = JellyfinURLs.directStream(session: session, deviceId: model.identity.deviceId, itemId: movie.id,
                                             mediaSourceId: source.id, container: source.container)
-        let request = PlaybackRequest(movie: movie, source: source, url: url, kind: kind, startSeconds: seconds)
-        switch kind {
-        case .vlc:
-            playing = request
-        case .system:
-            guard let client = model.client else { return }
-            SystemPlayer.present(request, client: client, onClose: playbackEnded)
+        let subtitles = source.externalSubtitles.map {
+            JellyfinURLs.externalSubtitle(session: session, itemId: movie.id, mediaSourceId: source.id, stream: $0)
         }
+        playing = PlaybackRequest(movie: movie, source: source, url: url, startSeconds: seconds, externalSubtitles: subtitles)
     }
 
     private func playbackEnded() {
@@ -184,10 +165,8 @@ struct Badge: View {
 
 struct FileInfo: View {
     let source: MediaSource
-    let preference: PlayerPreference
 
     var body: some View {
-        let decision = PlayerChoice.decide(source, preference: preference)
         VStack(alignment: .leading, spacing: 10) {
             Text("Audio, sottotitoli e file").font(.headline)
             Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
@@ -196,9 +175,8 @@ struct FileInfo: View {
                 }
                 row("Audio", source.audio.map { $0.displayTitle ?? $0.codec ?? "?" }.joined(separator: "\n"))
                 if !source.subtitles.isEmpty {
-                    row("Sottotitoli", source.subtitles.map { $0.displayTitle ?? $0.language ?? "?" }.joined(separator: "\n"))
+                    row("Sottotitoli", source.subtitles.map { ($0.displayTitle ?? $0.language ?? "?") + ($0.isExternal == true ? " (file a parte)" : "") }.joined(separator: "\n"))
                 }
-                row("Player", decision.kind.label + (decision.reasons.isEmpty ? "" : " (\(decision.reasons.joined(separator: ", ")))"))
             }
             .font(.callout)
         }

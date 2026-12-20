@@ -73,4 +73,21 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(URLComponents(url: stream, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "static" }?.value, "true")
         XCTAssertNil(JellyfinURLs.poster(session: testSession, movie: Movie(id: "m2", name: "Y"), maxWidth: 400))
     }
+
+    func testExternalSubtitlesGetTheirOwnURL() {
+        let source = MediaSource(id: "src1", container: "mkv", mediaStreams: [
+            MediaStream(index: 0, type: "Video", codec: "hevc"),
+            MediaStream(index: 1, type: "Audio", codec: "eac3"),
+            MediaStream(index: 3, type: "Subtitle", codec: "subrip", language: "ita", isExternal: false),
+            MediaStream(index: 2, type: "Subtitle", codec: "subrip", language: "eng", isExternal: false),
+            MediaStream(index: 4, type: "Subtitle", codec: "ass", language: "ita", isExternal: true),
+        ])
+        XCTAssertEqual(source.embeddedSubtitles.map(\.index), [2, 3])
+        XCTAssertEqual(source.externalSubtitles.map(\.index), [4])
+        let url = JellyfinURLs.externalSubtitle(session: testSession, itemId: "m1", mediaSourceId: "src1", stream: source.externalSubtitles[0])
+        XCTAssertEqual(url.path, "/Videos/m1/src1/Subtitles/4/0/Stream.ass")
+        let srt = JellyfinURLs.externalSubtitle(session: testSession, itemId: "m1", mediaSourceId: "src1", stream: source.subtitles[0])
+        XCTAssertTrue(srt.path.hasSuffix("Stream.srt"))
+        XCTAssertNotNil(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "api_key" })
+    }
 }

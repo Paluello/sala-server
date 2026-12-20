@@ -92,6 +92,10 @@ public struct MediaSource: Codable, Sendable, Equatable, Identifiable {
     public var video: MediaStream? { streams.first { $0.kind == .video } }
     public var audio: [MediaStream] { streams.filter { $0.kind == .audio } }
     public var subtitles: [MediaStream] { streams.filter { $0.kind == .subtitle } }
+    /// Subtitles inside the file, in the order the player lists them.
+    public var embeddedSubtitles: [MediaStream] { subtitles.filter { $0.isExternal != true }.sorted { $0.index < $1.index } }
+    /// Subtitles in separate files next to the film: the player has to load them on its own.
+    public var externalSubtitles: [MediaStream] { subtitles.filter { $0.isExternal == true }.sorted { $0.index < $1.index } }
 }
 
 /// The subset of Jellyfin's `BaseItemDto` that Sala reads for a film.

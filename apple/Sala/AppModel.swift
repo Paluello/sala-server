@@ -14,10 +14,6 @@ final class AppModel {
     private(set) var salaServer: SalaServerSession?
     private(set) var serverClient: SalaServerClient?
 
-    var playerPreference: PlayerPreference {
-        didSet { UserDefaults.standard.set(playerPreference.rawValue, forKey: "playerPreference") }
-    }
-
     /// Bumped after playback stops, so lists reload their "continua a guardare" state.
     var libraryVersion = 0
     var tab: SidebarItem = Demo.isOn ? (SidebarItem(rawValue: Demo.route) ?? .home) : .home
@@ -40,7 +36,6 @@ final class AppModel {
             defaults.set(deviceId, forKey: "deviceId")
         }
         identity = ClientIdentity(deviceName: UIDevice.current.model, deviceId: deviceId, appVersion: Self.appVersion)
-        playerPreference = PlayerPreference(rawValue: defaults.string(forKey: "playerPreference") ?? "") ?? .automatic
         if Demo.isOn {
             if Demo.route != "login" {
                 session = Demo.session

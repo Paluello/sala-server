@@ -77,6 +77,7 @@ async def create_request(
         year=movie["year"],
         original_language=movie.get("originalLanguage"),
         poster_url=movie.get("posterUrl"),
+        backdrop_url=movie.get("backdropUrl"),
         replaces_path=found.path if found else None,
         state=RequestState.QUEUED,
     )

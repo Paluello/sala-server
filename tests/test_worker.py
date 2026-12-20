@@ -15,6 +15,7 @@ async def start(ctx, *copies, **prefs):
     r = await ctx.client.post("/api/v1/requests", json={"tmdbId": 603}, headers=headers)
     assert r.status_code == 200, r.text
     assert r.json()["created"] is True
+    assert r.json()["request"]["backdropUrl"].endswith("b.jpg")
     return headers, r.json()["request"]["id"]
 
 

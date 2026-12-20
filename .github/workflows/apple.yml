@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Pubblica una release di prova con questo tag (es. apple-v0.1.0). Vuoto: solo l'.ipa come artefatto."
+        description: "Pubblica la release (va anche su AltStore) con questo tag (es. apple-v0.1.0). Vuoto: solo l'.ipa come artefatto."
         required: false
         default: ""
 
@@ -69,6 +69,9 @@ jobs:
           cp -R build/Sala.xcarchive/Products/Applications/Sala.app build/Payload/
           (cd build && zip -qry Sala.ipa Payload)
           ls -lh build/Sala.ipa
+          # Scheda per la sorgente AltStore di paluello.me (letta dalla release).
+          cp altstore-app.json build/altstore-app.json
+          cp Sala/Assets.xcassets/AppIcon.appiconset/icon-1024.png build/sala-icon.png
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -80,10 +83,14 @@ jobs:
         with:
           tag_name: ${{ inputs.version }}
           target_commitish: ${{ github.sha }}
-          name: Sala ${{ inputs.version }} (prova)
-          prerelease: true
+          name: Sala ${{ inputs.version }}
+          prerelease: false
+          make_latest: true
           body_path: apple/release-notes/${{ inputs.version }}.md
-          files: apple/build/Sala.ipa
+          files: |
+            apple/build/Sala.ipa
+            apple/build/altstore-app.json
+            apple/build/sala-icon.png
       - name: Tag release
         if: startsWith(github.ref, 'refs/tags/apple-v')
         uses: softprops/action-gh-release@v2

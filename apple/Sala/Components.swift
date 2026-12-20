@@ -11,6 +11,12 @@ struct PosterImage: View {
             .fill(Theme.panel)
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .overlay {
+                if Demo.isOn { DemoArt(title: title) } else { image }
+            }
+            .clipShape(.rect(cornerRadius: 8))
+    }
+
+    private var image: some View {
                 AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
                     if let image = phase.image {
                         image.resizable().scaledToFill()
@@ -22,20 +28,21 @@ struct PosterImage: View {
                             .padding(8)
                     }
                 }
-            }
-            .clipShape(.rect(cornerRadius: 8))
     }
 }
 
 struct BackdropImage: View {
     let url: URL?
+    var title: String = ""
 
     var body: some View {
         Rectangle()
             .fill(Theme.panel)
             .overlay {
+                if Demo.isOn { DemoArt(title: title, showsTitle: false) } else {
                 AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
                     if let image = phase.image { image.resizable().scaledToFill() }
+                }
                 }
             }
             .clipped()

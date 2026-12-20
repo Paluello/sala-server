@@ -1,0 +1,152 @@
+import Foundation
+import SalaKit
+import SwiftUI
+import UIKit
+
+/// Demo mode for screenshots: `-SalaDemo` opens the app with an invented library and no server.
+/// `-SalaDemoRoute home|all|movie|settings|login` picks the screen, `-SalaDemoLandscape` turns the iPad.
+enum Demo {
+    static let arguments = ProcessInfo.processInfo.arguments
+    static let isOn = arguments.contains("-SalaDemo")
+    static var route: String { value(after: "-SalaDemoRoute") ?? "home" }
+    static var landscape: Bool { arguments.contains("-SalaDemoLandscape") }
+
+    static func value(after flag: String) -> String? {
+        guard let i = arguments.firstIndex(of: flag), i + 1 < arguments.count else { return nil }
+        return arguments[i + 1]
+    }
+
+    static let session = JellyfinSession(baseURL: URL(string: "http://demo.invalid:8899")!, serverId: "demo",
+                                         userId: "demo", userName: "mattia", accessToken: "demo")
+
+    struct Film {
+        let id: String, title: String, year: Int, minutes: Int, genres: [String], rating: String, score: Double
+        let overview: String, resume: Double, container: String, video: String, width: Int, audio: [String], subs: [String]
+    }
+
+    // Invented films: no real titles, no real artwork.
+    static let films: [Film] = [
+        Film(id: "f01", title: "La notte dei fari", year: 2024, minutes: 118, genres: ["Dramma", "Mistero"], rating: "T", score: 7.6,
+             overview: "Su un'isola dove i fari si spengono uno alla volta, una guardiana in pensione torna in servizio per capire chi li sta fermando e perché nessuno in paese vuole parlarne.",
+             resume: 0.42, container: "mkv", video: "hevc", width: 3840, audio: ["Italiano EAC3 5.1", "Inglese TrueHD 7.1"], subs: ["Italiano", "Inglese (PGS)"]),
+        Film(id: "f02", title: "Vento di marzo", year: 2023, minutes: 102, genres: ["Commedia"], rating: "T", score: 6.9,
+             overview: "Tre fratelli che non si parlano da anni devono vendere la casa di famiglia in una settimana.",
+             resume: 0.18, container: "mp4", video: "h264", width: 1920, audio: ["Italiano AAC 5.1"], subs: []),
+        Film(id: "f03", title: "Orbita bassa", year: 2025, minutes: 134, genres: ["Fantascienza", "Avventura"], rating: "12", score: 8.1,
+             overview: "Una stazione orbitale perde il contatto con la Terra. L'equipaggio ha novanta minuti per decidere se fidarsi del messaggio che arriva da sotto.",
+             resume: 0, container: "mkv", video: "hevc", width: 3840, audio: ["Inglese DTS-HD MA 7.1", "Italiano AC3 5.1"], subs: ["Italiano", "Inglese"]),
+        Film(id: "f04", title: "Il giardino d'inverno", year: 2022, minutes: 96, genres: ["Romantico"], rating: "T", score: 7.0,
+             overview: "Un botanico e una restauratrice si contendono la stessa serra abbandonata.", resume: 0, container: "mp4", video: "h264", width: 1920, audio: ["Italiano AAC 2.0"], subs: []),
+        Film(id: "f05", title: "Sotto la cenere", year: 2021, minutes: 127, genres: ["Thriller"], rating: "14", score: 7.3,
+             overview: "Un'indagine su un incendio in una fabbrica chiusa riapre un caso di vent'anni prima.", resume: 0.71, container: "mkv", video: "h264", width: 1920, audio: ["Italiano DTS 5.1"], subs: ["Italiano (PGS)"]),
+        Film(id: "f06", title: "Ultimo treno per Nord", year: 2020, minutes: 109, genres: ["Avventura"], rating: "T", score: 6.8,
+             overview: "Un capotreno e una bambina attraversano il paese su un treno che non doveva più partire.", resume: 0, container: "mkv", video: "hevc", width: 1920, audio: ["Italiano EAC3 5.1"], subs: []),
+        Film(id: "f07", title: "Carta bianca", year: 2024, minutes: 91, genres: ["Commedia"], rating: "T", score: 6.4,
+             overview: "Uno scrittore senza idee affitta la propria vita a uno sconosciuto per un mese.", resume: 0, container: "mp4", video: "hevc", width: 3840, audio: ["Italiano EAC3 5.1"], subs: []),
+        Film(id: "f08", title: "Le maree", year: 2019, minutes: 141, genres: ["Dramma"], rating: "T", score: 7.9,
+             overview: "Tre generazioni di pescatori in un porto che il mare sta lentamente cambiando.", resume: 0, container: "mkv", video: "h264", width: 1920, audio: ["Italiano AC3 5.1"], subs: ["Inglese"]),
+        Film(id: "f09", title: "Segnale debole", year: 2025, minutes: 99, genres: ["Horror"], rating: "18", score: 6.2,
+             overview: "Una radio amatoriale capta ogni notte la stessa voce, che sembra sapere cosa succederà domani.", resume: 0, container: "mkv", video: "hevc", width: 3840, audio: ["Inglese TrueHD 7.1"], subs: ["Italiano"]),
+        Film(id: "f10", title: "Due estati", year: 2018, minutes: 112, genres: ["Romantico", "Dramma"], rating: "T", score: 7.1,
+             overview: "La stessa spiaggia, due estati a dieci anni di distanza.", resume: 0, container: "mp4", video: "h264", width: 1920, audio: ["Italiano AAC 5.1"], subs: []),
+        Film(id: "f11", title: "Montagna di vetro", year: 2023, minutes: 125, genres: ["Avventura", "Dramma"], rating: "T", score: 7.7,
+             overview: "Una guida alpina accompagna un cliente misterioso su una via che nessuno sale da trent'anni.", resume: 0, container: "mkv", video: "hevc", width: 3840, audio: ["Italiano EAC3 5.1", "Inglese EAC3 5.1"], subs: ["Italiano", "Inglese"]),
+        Film(id: "f12", title: "Il custode", year: 2017, minutes: 104, genres: ["Mistero"], rating: "14", score: 6.7,
+             overview: "Il custode di un museo di notte scopre che qualcuno sposta un quadro ogni sera.", resume: 0, container: "mkv", video: "h264", width: 1920, audio: ["Italiano AC3 5.1"], subs: []),
+        Film(id: "f13", title: "Rumore bianco", year: 2022, minutes: 97, genres: ["Thriller"], rating: "14", score: 6.6,
+             overview: "Una tecnica del suono sente in una registrazione qualcosa che non dovrebbe esserci.", resume: 0, container: "mp4", video: "h264", width: 1920, audio: ["Italiano AAC 5.1"], subs: []),
+        Film(id: "f14", title: "Gli ultimi fuochi", year: 2021, minutes: 138, genres: ["Storico"], rating: "T", score: 7.4,
+             overview: "L'ultima estate di una famiglia di fuochisti prima della chiusura della fonderia.", resume: 0, container: "mkv", video: "hevc", width: 1920, audio: ["Italiano DTS 5.1"], subs: ["Italiano (PGS)"]),
+        Film(id: "f15", title: "Cielo a pezzi", year: 2024, minutes: 108, genres: ["Animazione"], rating: "T", score: 7.8,
+             overview: "Una bambina rimette insieme il cielo della sua città, un pezzo alla volta.", resume: 0, container: "mp4", video: "hevc", width: 3840, audio: ["Italiano EAC3 5.1"], subs: []),
+        Film(id: "f16", title: "Linea d'ombra", year: 2020, minutes: 116, genres: ["Guerra", "Dramma"], rating: "14", score: 7.2,
+             overview: "Una giovane ufficiale deve riportare a casa un convoglio lungo un confine che cambia ogni giorno.", resume: 0, container: "mkv", video: "h264", width: 1920, audio: ["Italiano AC3 5.1", "Inglese DTS 5.1"], subs: ["Italiano"]),
+    ]
+
+    static func movieJSON(_ f: Film, full: Bool) -> [String: Any] {
+        let ticks = Int64(f.minutes) * 60 * Ticks.perSecond
+        var item: [String: Any] = [
+            "Id": f.id, "Name": f.title, "ProductionYear": f.year, "RunTimeTicks": ticks, "Overview": f.overview,
+            "Genres": f.genres, "OfficialRating": f.rating, "CommunityRating": f.score,
+            "ImageTags": ["Primary": "demo"], "BackdropImageTags": ["demo"],
+            "UserData": ["PlaybackPositionTicks": Int64(Double(ticks) * f.resume), "Played": false],
+        ]
+        if full {
+            var streams: [[String: Any]] = [["Index": 0, "Type": "Video", "Codec": f.video, "Width": f.width, "Height": f.width * 9 / 16,
+                                              "VideoRangeType": f.width > 3000 ? "HDR10" : "SDR"]]
+            for (i, a) in f.audio.enumerated() {
+                let codec = a.split(separator: " ").dropFirst().first.map { String($0).lowercased() } ?? "aac"
+                streams.append(["Index": 1 + i, "Type": "Audio", "Codec": codec, "DisplayTitle": a])
+            }
+            for (i, s) in f.subs.enumerated() {
+                streams.append(["Index": 10 + i, "Type": "Subtitle", "Codec": s.contains("PGS") ? "PGSSUB" : "subrip", "DisplayTitle": s])
+            }
+            item["MediaSources"] = [["Id": f.id + "-src", "Container": f.container, "MediaStreams": streams]]
+        }
+        return item
+    }
+}
+
+/// Answers the Jellyfin calls the app makes with the invented library.
+struct DemoTransport: HTTPTransport {
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let url = request.url!
+        let path = url.path
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func q(_ name: String) -> String? { query.first { $0.name == name }?.value }
+
+        var body: Any = [:]
+        if path.hasSuffix("/Items/Resume") {
+            let items = Demo.films.filter { $0.resume > 0 }.map { Demo.movieJSON($0, full: false) }
+            body = ["Items": items, "TotalRecordCount": items.count]
+        } else if path.hasSuffix("/Items/Latest") {
+            body = Demo.films.reversed().prefix(10).map { Demo.movieJSON($0, full: false) }
+        } else if path.hasSuffix("/Items") {
+            var films = Demo.films
+            if let search = q("SearchTerm")?.lowercased(), !search.isEmpty { films = films.filter { $0.title.lowercased().contains(search) } }
+            films.sort { $0.title < $1.title }
+            body = ["Items": films.map { Demo.movieJSON($0, full: false) }, "TotalRecordCount": films.count]
+        } else if let film = Demo.films.first(where: { path.hasSuffix("/Items/\($0.id)") }) {
+            body = Demo.movieJSON(film, full: true)
+        } else if path.hasSuffix("System/Info/Public") {
+            body = ["ServerName": "Casa", "Version": "10.10.7", "Id": "demo"]
+        }
+        let data = try JSONSerialization.data(withJSONObject: body)
+        return (data, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+}
+
+/// Invented artwork for demo films: a colour field drawn from the title.
+struct DemoArt: View {
+    let title: String
+    var showsTitle = true
+
+    var body: some View {
+        let stable = Double(title.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 997 }) / 997
+        ZStack(alignment: .bottomLeading) {
+            LinearGradient(colors: [Color(hue: stable, saturation: 0.55, brightness: 0.55),
+                                    Color(hue: (stable + 0.12).truncatingRemainder(dividingBy: 1), saturation: 0.7, brightness: 0.22)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Circle()
+                .fill(Color(hue: (stable + 0.5).truncatingRemainder(dividingBy: 1), saturation: 0.35, brightness: 0.9).opacity(0.35))
+                .scaleEffect(0.7)
+                .offset(x: 30, y: -40)
+            if showsTitle {
+                Text(title.uppercased())
+                    .font(.system(size: 18, weight: .heavy))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(10)
+                    .minimumScaleFactor(0.5)
+            }
+        }
+    }
+}
+
+extension AppModel {
+    @MainActor static func applyDemoOrientation() {
+        guard Demo.isOn, Demo.landscape else { return }
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
+        }
+    }
+}

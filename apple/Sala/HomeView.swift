@@ -78,7 +78,7 @@ struct HeroView: View {
     let movie: Movie
 
     var body: some View {
-        BackdropImage(url: model.backdropURL(movie))
+        BackdropImage(url: model.backdropURL(movie), title: movie.title)
             .frame(height: 380)
             .overlay {
                 LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
@@ -107,7 +107,7 @@ struct ResumeCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            BackdropImage(url: model.backdropURL(movie, width: 640) ?? model.posterURL(movie))
+            BackdropImage(url: model.backdropURL(movie, width: 640) ?? model.posterURL(movie), title: movie.title)
                 .frame(width: 280, height: 158)
                 .clipShape(.rect(cornerRadius: 8))
                 .overlay(alignment: .bottom) { ProgressBar(value: movie.progress).padding(8) }

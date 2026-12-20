@@ -23,7 +23,8 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
 }
 
 struct MainView: View {
-    @State private var section: SidebarItem? = .home
+    @Environment(AppModel.self) private var model
+    @State private var section: SidebarItem? = Demo.isOn ? (Demo.route == "all" ? .all : Demo.route == "settings" ? .settings : .home) : .home
     @State private var homePath = NavigationPath()
     @State private var allPath = NavigationPath()
 
@@ -38,6 +39,12 @@ struct MainView: View {
             case .home:
                 NavigationStack(path: $homePath) {
                     HomeView().movieDestination()
+                }
+                .task {
+                    if Demo.isOn, Demo.route == "movie", homePath.isEmpty, let client = model.client,
+                       let movie = try? await client.movie(userId: "demo", id: Demo.value(after: "-SalaDemoMovie") ?? "f01") {
+                        homePath.append(movie)
+                    }
                 }
             case .all:
                 NavigationStack(path: $allPath) {

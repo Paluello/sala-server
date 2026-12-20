@@ -33,7 +33,12 @@ final class AppModel {
         }
         identity = ClientIdentity(deviceName: UIDevice.current.model, deviceId: deviceId, appVersion: Self.appVersion)
         playerPreference = PlayerPreference(rawValue: defaults.string(forKey: "playerPreference") ?? "") ?? .automatic
-        if let saved = store.load() {
+        if Demo.isOn {
+            if Demo.route != "login" {
+                session = Demo.session
+                client = JellyfinClient(session: Demo.session, identity: identity, transport: DemoTransport())
+            }
+        } else if let saved = store.load() {
             use(saved)
         }
     }
@@ -62,6 +67,8 @@ final class AppModel {
         self.session = session
         self.client = JellyfinClient(session: session, identity: identity, transport: URLSessionTransport())
     }
+
+    var isDemo: Bool { Demo.isOn }
 
     func posterURL(_ movie: Movie, width: Int = 400) -> URL? {
         session.flatMap { JellyfinURLs.poster(session: $0, movie: movie, maxWidth: width) }

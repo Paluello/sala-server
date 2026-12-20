@@ -16,7 +16,7 @@ struct MovieDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                BackdropImage(url: model.backdropURL(movie))
+                BackdropImage(url: model.backdropURL(movie), title: movie.title)
                     .frame(height: 340)
                     .overlay { LinearGradient(colors: [.clear, .black], startPoint: .center, endPoint: .bottom) }
 

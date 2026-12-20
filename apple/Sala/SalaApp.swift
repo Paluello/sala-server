@@ -17,6 +17,7 @@ struct SalaApp: App {
                 .environment(model)
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
+                .task { AppModel.applyDemoOrientation() }
         }
     }
 }

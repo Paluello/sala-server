@@ -88,6 +88,7 @@ async def test_search_and_movie_page(ctx):
     await ctx.setup(admin, catalogLanguage="it-IT")
     results = (await ctx.client.get("/api/v1/catalog/search", params={"q": "matrix"}, headers=admin)).json()
     assert results["results"][0]["title"] == "Matrix"
+    assert results["results"][0]["inLibrary"] is False
     assert ctx.tmdb.languages[-1] == "it-IT"
 
     page = (await ctx.client.get("/api/v1/movies/603", headers=admin)).json()
@@ -95,6 +96,8 @@ async def test_search_and_movie_page(ctx):
     ctx.jellyfin.library.append(LibraryMovie("jf-1", "Matrix", 1999, "603", "tt0133093", "/movies/m.mkv", 1920))
     page = (await ctx.client.get("/api/v1/movies/603", headers=admin)).json()
     assert page["inLibrary"] == {"jellyfinId": "jf-1", "name": "Matrix", "year": 1999, "width": 1920}
+    results = (await ctx.client.get("/api/v1/catalog/search", params={"q": "matrix"}, headers=admin)).json()
+    assert results["results"][0]["inLibrary"] is True
     assert (await ctx.client.get("/api/v1/movies/1", headers=admin)).status_code == 404
 
 
@@ -154,3 +157,16 @@ async def test_events_accept_token_in_query(ctx):
     async with services.sessions() as session:
         user = await stream_user(services, session, None, token)
     assert user.id == "u-mattia"
+
+
+def test_library_index_matches_ids_and_titles():
+    from sala_server.clients.jellyfin import LibraryIndex
+
+    index = LibraryIndex()
+    index.add(LibraryMovie("1", "Il sorpasso", 1962, "5156", None, None))
+    index.add(LibraryMovie("2", "La dolce vita", 1960, None, "tt0053779", None))
+    assert index.has(5156, ["Altro titolo"], 1962)
+    assert index.has(999, ["x"], None, imdb_id="tt0053779")
+    assert index.has(1, ["La Dolce Vita"], 1961)
+    assert not index.has(1, ["La dolce vita"], 1990)
+    assert not index.has(2, ["Matrix"], 1999)

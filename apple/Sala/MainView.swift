@@ -2,13 +2,15 @@ import SalaKit
 import SwiftUI
 
 enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
-    case home, all, settings
+    case home, all, discover, requests, settings
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .home: "Home"
         case .all: "Film"
+        case .discover: "Aggiungi"
+        case .requests: "In arrivo"
         case .settings: "Impostazioni"
         }
     }
@@ -17,6 +19,8 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
         switch self {
         case .home: "house"
         case .all: "film.stack"
+        case .discover: "plus.magnifyingglass"
+        case .requests: "arrow.down.circle"
         case .settings: "gearshape"
         }
     }
@@ -25,7 +29,7 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
 /// Tabs at the top on iPad (they turn into a sidebar on request), like the Apple TV and Music apps.
 struct MainView: View {
     @Environment(AppModel.self) private var model
-    @State private var tab: SidebarItem = Demo.isOn ? (Demo.route == "all" ? .all : Demo.route == "settings" ? .settings : .home) : .home
+    @State private var tab: SidebarItem = Demo.isOn ? (SidebarItem(rawValue: Demo.route) ?? .home) : .home
     @State private var homePath = NavigationPath()
     @State private var allPath = NavigationPath()
 
@@ -47,6 +51,13 @@ struct MainView: View {
                     AllMoviesView().movieDestination()
                 }
             }
+            Tab(SidebarItem.discover.title, systemImage: SidebarItem.discover.icon, value: .discover) {
+                NavigationStack { DiscoverView() }
+            }
+            Tab(SidebarItem.requests.title, systemImage: SidebarItem.requests.icon, value: .requests) {
+                NavigationStack { RequestsView() }
+            }
+            .badge(model.activeRequests)
             Tab(SidebarItem.settings.title, systemImage: SidebarItem.settings.icon, value: .settings) {
                 NavigationStack { SettingsView() }
             }

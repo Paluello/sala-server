@@ -157,6 +157,8 @@ jobs:
           shot tutti -SalaDemoRoute all -SalaDemoLandscape
           shot scheda -SalaDemoRoute movie -SalaDemoLandscape
           shot scheda-nuovo -SalaDemoRoute movie -SalaDemoMovie f03 -SalaDemoLandscape
+          shot aggiungi -SalaDemoRoute discover -SalaDemoSearch faro
+          shot in-arrivo -SalaDemoRoute requests
           shot impostazioni -SalaDemoRoute settings -SalaDemoLandscape
           shot accesso -SalaDemoRoute login -SalaDemoLandscape
           shot home-verticale -SalaDemoRoute home

@@ -19,6 +19,31 @@ enum Demo {
     static let session = JellyfinSession(baseURL: URL(string: "http://demo.invalid:8899")!, serverId: "demo",
                                          userId: "demo", userName: "mattia", accessToken: "demo")
 
+    static let serverSession = SalaServerSession(baseURL: URL(string: "http://demo.invalid:8585")!, token: "demo", userName: "mattia", isAdmin: true)
+
+    /// Films to find on the pretend Sala-server.
+    static let catalog: [(Int, String, Int, String, Bool)] = [
+        (101, "Il faro sul confine", 2025, "Un guardiano del faro ospita per una notte tre sconosciuti che dicono di venire dal mare.", false),
+        (102, "La notte dei fari", 2024, "Su un'isola dove i fari si spengono uno alla volta…", true),
+        (103, "Fari nella nebbia", 2019, "Una pilota di traghetti deve attraversare lo stretto senza strumenti.", false),
+        (104, "Il fabbricante di fari", 2016, "La storia vera, ma inventata, dell'ultimo artigiano di lenti per fari.", false),
+        (105, "Faro rosso", 2022, "Un giallo in un porto del nord, tra pescatori e contrabbandieri.", false),
+        (106, "Luci sul porto", 2021, "Una festa di paese, una notte d'estate e una barca che non torna.", false),
+    ]
+
+    static func catalogJSON(_ c: (Int, String, Int, String, Bool)) -> [String: Any] {
+        ["tmdbId": c.0, "title": c.1, "originalTitle": c.1, "year": c.2, "overview": c.3, "inLibrary": c.4]
+    }
+
+    static let requests: [[String: Any]] = [
+        ["id": 4, "tmdbId": 101, "title": "Il faro sul confine", "year": 2025, "state": "downloading", "group": "coming",
+         "progress": 0.63, "downloadRate": 8_400_000, "peers": 38, "sizeBytes": 14_200_000_000, "replaces": false],
+        ["id": 3, "tmdbId": 105, "title": "Faro rosso", "year": 2022, "state": "needs_pick", "group": "choose",
+         "message": "Nessuna copia ha l'audio in italiano: scegli tu.", "progress": 0, "replaces": false],
+        ["id": 2, "tmdbId": 103, "title": "Fari nella nebbia", "year": 2019, "state": "searching", "group": "coming", "progress": 0, "replaces": false],
+        ["id": 1, "tmdbId": 106, "title": "Luci sul porto", "year": 2021, "state": "ready", "group": "ready", "progress": 1, "replaces": false],
+    ]
+
     struct Film {
         let id: String, title: String, year: Int, minutes: Int, genres: [String], rating: String, score: Double
         let overview: String, resume: Double, container: String, video: String, width: Int, audio: [String], subs: [String]
@@ -96,7 +121,33 @@ struct DemoTransport: HTTPTransport {
         func q(_ name: String) -> String? { query.first { $0.name == name }?.value }
 
         var body: Any = [:]
-        if path.hasSuffix("/Items/Resume") {
+        if path.contains("/api/v1/") {
+            if path.hasSuffix("/health") {
+                body = ["name": "Sala-server", "version": "1.1.0", "apiVersion": 1, "jellyfin": "ok", "catalog": "ok",
+                        "sources": 3, "setupNeeded": false, "vpn": "ok"]
+            } else if path.hasSuffix("/catalog/search") {
+                let term = (q("q") ?? "").lowercased()
+                body = ["results": Demo.catalog.filter { term.isEmpty || $0.1.lowercased().contains(String(term.prefix(3))) }.map(Demo.catalogJSON)]
+            } else if path.contains("/movies/"), let id = Int(url.lastPathComponent), let c = Demo.catalog.first(where: { $0.0 == id }) {
+                var movie = Demo.catalogJSON(c)
+                movie["runtimeMinutes"] = 112
+                movie["genres"] = ["Dramma", "Mistero"]
+                movie["inLibrary"] = c.4 ? (["jellyfinId": "f01", "name": c.1, "year": c.2, "width": 3840] as Any) : (NSNull() as Any)
+                body = movie
+            } else if path.hasSuffix("/requests") {
+                body = request.httpMethod == "POST" ? ["created": true, "request": Demo.requests[0]] : ["requests": Demo.requests]
+            } else if let id = Int(url.lastPathComponent), var r = Demo.requests.first(where: { $0["id"] as? Int == id }) {
+                r["copies"] = [
+                    ["id": 11, "title": "Faro.Rosso.2022.1080p.BluRay.x264", "sizeBytes": 9_800_000_000, "seeders": 41, "score": 61,
+                     "autoOk": false, "resolution": "1080p", "codec": "x264", "audioName": "Inglese",
+                     "reasons": ["1080p", "Blu-ray", "41 persone lo condividono"], "problems": ["Audio solo in inglese"]],
+                    ["id": 12, "title": "Faro.Rosso.2022.2160p.WEB-DL.HEVC", "sizeBytes": 18_300_000_000, "seeders": 12, "score": 58,
+                     "autoOk": false, "resolution": "2160p", "codec": "HEVC", "hdr": true, "audioName": "Inglese",
+                     "reasons": ["4K HDR", "12 persone lo condividono"], "problems": ["Audio solo in inglese", "File grande"]],
+                ]
+                body = r
+            }
+        } else if path.hasSuffix("/Items/Resume") {
             let items = Demo.films.filter { $0.resume > 0 }.map { Demo.movieJSON($0, full: false) }
             body = ["Items": items, "TotalRecordCount": items.count]
         } else if path.hasSuffix("/Items/Latest") {

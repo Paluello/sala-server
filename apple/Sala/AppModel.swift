@@ -10,6 +10,9 @@ final class AppModel {
     private(set) var client: JellyfinClient?
     let identity: ClientIdentity
     private let store = SessionStore(secrets: KeychainSecretStore())
+    private let serverStore = SalaServerStore(secrets: KeychainSecretStore())
+    private(set) var salaServer: SalaServerSession?
+    private(set) var serverClient: SalaServerClient?
 
     var playerPreference: PlayerPreference {
         didSet { UserDefaults.standard.set(playerPreference.rawValue, forKey: "playerPreference") }
@@ -17,6 +20,10 @@ final class AppModel {
 
     /// Bumped after playback stops, so lists reload their "continua a guardare" state.
     var libraryVersion = 0
+    /// Bumped after a new request, so "In arrivo" reloads at once.
+    var requestsVersion = 0
+    /// Films on their way, for the badge on "In arrivo".
+    var activeRequests = 0
 
     static var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
@@ -37,9 +44,12 @@ final class AppModel {
             if Demo.route != "login" {
                 session = Demo.session
                 client = JellyfinClient(session: Demo.session, identity: identity, transport: DemoTransport())
+                salaServer = Demo.serverSession
+                serverClient = SalaServerClient(session: Demo.serverSession, transport: DemoTransport())
             }
         } else if let saved = store.load() {
             use(saved)
+            if let server = serverStore.load() { useServer(server) }
         }
     }
 
@@ -61,6 +71,33 @@ final class AppModel {
         try? store.clear()
         session = nil
         client = nil
+        disconnectServer()
+    }
+
+    // MARK: - Sala-server (optional): search and ask for new films.
+
+    /// Where Sala-server probably is: the Jellyfin host on port 8585.
+    var suggestedServerAddress: String {
+        guard let url = session?.baseURL, let host = url.host else { return "" }
+        return "\(url.scheme ?? "http")://\(host):8585"
+    }
+
+    func connectServer(address: String) async throws {
+        guard let session else { return }
+        let server = try await SalaServerClient.connect(input: address, jellyfinToken: session.accessToken, transport: URLSessionTransport())
+        try? serverStore.save(server)
+        useServer(server)
+    }
+
+    func disconnectServer() {
+        try? serverStore.clear()
+        salaServer = nil
+        serverClient = nil
+    }
+
+    private func useServer(_ server: SalaServerSession) {
+        salaServer = server
+        serverClient = SalaServerClient(session: server, transport: URLSessionTransport())
     }
 
     private func use(_ session: JellyfinSession) {

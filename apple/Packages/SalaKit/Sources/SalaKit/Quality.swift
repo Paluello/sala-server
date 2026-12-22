@@ -41,6 +41,10 @@ public enum StreamQuality: String, Sendable, CaseIterable, Codable {
 
 extension JellyfinURLs {
     /// A stream Jellyfin converts on the fly (HLS), at the quality asked, with one audio track.
+    ///
+    /// The pieces are MPEG-TS, never MP4: Jellyfin converts from the point asked, and only in TS do the pieces keep
+    /// their place in the film. In MP4 every conversion counts from zero, so a resumed film showed (and told Jellyfin)
+    /// minute 0, and VLC closed after a jump.
     public static func converted(session: JellyfinSession, deviceId: String, itemId: String, mediaSourceId: String,
                                  playSessionId: String, quality: StreamQuality, audioStreamIndex: Int?) -> URL {
         var query: [(String, String)] = [
@@ -49,7 +53,7 @@ extension JellyfinURLs {
             ("VideoCodec", "h264,hevc"), ("AudioCodec", "aac,ac3,eac3"),
             ("VideoBitrate", String(quality.videoBitrate)), ("AudioBitrate", "384000"),
             ("MaxWidth", String(quality.maxWidth)), ("TranscodingMaxAudioChannels", "6"),
-            ("SegmentContainer", "mp4"), ("MinSegments", "1"), ("BreakOnNonKeyFrames", "true"),
+            ("SegmentContainer", "ts"), ("MinSegments", "1"), ("BreakOnNonKeyFrames", "true"),
         ]
         if let audioStreamIndex { query.append(("AudioStreamIndex", String(audioStreamIndex))) }
         return build(session, "Videos/\(itemId)/master.m3u8", query)

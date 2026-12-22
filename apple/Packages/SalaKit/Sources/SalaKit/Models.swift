@@ -98,6 +98,12 @@ public struct MediaSource: Codable, Sendable, Equatable, Identifiable {
         case id = "Id", container = "Container", size = "Size", bitrate = "Bitrate", mediaStreams = "MediaStreams"
     }
 
+    /// An MPEG-TS file, like the lighter copies Jellyfin makes for a download. VLC's own TS reader runs through such a
+    /// file in a few seconds as soon as a subtitle file is added beside it, so the player opens it with FFmpeg's.
+    public var isTransportStream: Bool {
+        ["ts", "mpegts", "m2ts", "mts"].contains(container?.split(separator: ",").first?.lowercased() ?? "")
+    }
+
     public var streams: [MediaStream] { mediaStreams ?? [] }
     public var video: MediaStream? { streams.first { $0.kind == .video } }
     public var audio: [MediaStream] { streams.filter { $0.kind == .audio } }
@@ -212,11 +218,11 @@ public struct Movie: Codable, Sendable, Equatable, Identifiable, Hashable {
 }
 
 extension Movie {
-    /// The same item with its user data changed, after marking it seen or not seen.
-    public func with(userData: UserData?) -> Movie {
+    /// The same item with its user data changed, after marking it seen or not seen; `mediaSources` too, when given.
+    public func with(userData: UserData?, mediaSources: [MediaSource]? = nil) -> Movie {
         Movie(id: id, name: name, originalTitle: originalTitle, productionYear: productionYear, runTimeTicks: runTimeTicks,
               overview: overview, genres: genres, officialRating: officialRating, communityRating: communityRating,
-              imageTags: imageTags, backdropImageTags: backdropImageTags, userData: userData, mediaSources: mediaSources,
+              imageTags: imageTags, backdropImageTags: backdropImageTags, userData: userData, mediaSources: mediaSources ?? self.mediaSources,
               type: type, seriesId: seriesId, seriesName: seriesName, seasonId: seasonId, parentIndexNumber: parentIndexNumber,
               indexNumber: indexNumber, indexNumberEnd: indexNumberEnd, seriesPrimaryImageTag: seriesPrimaryImageTag,
               parentBackdropItemId: parentBackdropItemId, parentBackdropImageTags: parentBackdropImageTags,

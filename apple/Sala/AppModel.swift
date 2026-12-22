@@ -14,6 +14,11 @@ final class AppModel {
     private(set) var salaServer: SalaServerSession?
     private(set) var serverClient: SalaServerClient?
 
+    /// The quality a film starts at; the player can change it while you watch.
+    var quality: StreamQuality {
+        didSet { UserDefaults.standard.set(quality.rawValue, forKey: "quality") }
+    }
+
     /// Bumped after playback stops, so lists reload their "continua a guardare" state.
     var libraryVersion = 0
     var tab: SidebarItem = Demo.isOn ? (SidebarItem(rawValue: Demo.route) ?? .home) : .home
@@ -35,6 +40,7 @@ final class AppModel {
             deviceId = UUID().uuidString
             defaults.set(deviceId, forKey: "deviceId")
         }
+        quality = StreamQuality(rawValue: defaults.string(forKey: "quality") ?? "") ?? .original
         identity = ClientIdentity(deviceName: UIDevice.current.model, deviceId: deviceId, appVersion: Self.appVersion)
         if Demo.isOn {
             if Demo.route != "login" {

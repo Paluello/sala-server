@@ -66,6 +66,9 @@ public struct MediaStream: Codable, Sendable, Equatable, Identifiable {
         case videoRangeType = "VideoRangeType", isDefault = "IsDefault", isExternal = "IsExternal"
     }
 
+    /// A subtitle made of text, which Jellyfin can hand out as a separate file.
+    public var isTextSubtitle: Bool { kind == .subtitle && !isGraphicSubtitle }
+
     /// A subtitle drawn as pictures (Blu-ray PGS, DVD): only some players can show it.
     public var isGraphicSubtitle: Bool {
         guard kind == .subtitle, let codec = codec?.lowercased() else { return false }

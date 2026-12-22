@@ -6,11 +6,28 @@ struct SettingsView: View {
     @State private var serverState = "…"
 
     var body: some View {
+        @Bindable var model = model
         Form {
             Section("Account") {
                 LabeledContent("Utente", value: model.session?.userName ?? "-")
                 LabeledContent("Server", value: model.session?.baseURL.absoluteString ?? "-")
                 Button("Esci", role: .destructive) { model.logout() }
+            }
+            Section {
+                Picker("Qualità", selection: $model.quality) {
+                    ForEach(StreamQuality.allCases, id: \.self) { quality in
+                        VStack(alignment: .leading) {
+                            Text(quality.label)
+                            Text(quality.detail).font(.caption).foregroundStyle(Theme.secondaryText)
+                        }
+                        .tag(quality)
+                    }
+                }
+                .pickerStyle(.inline)
+            } header: {
+                Text("Riproduzione")
+            } footer: {
+                Text("Originale manda il file così com'è: la qualità migliore, ma serve una connessione veloce (a casa va bene). Alta, Media e Bassa chiedono a Jellyfin di convertire il film mentre lo guardi: utile fuori casa o con internet lento, ma fa lavorare il NAS. Puoi cambiarla anche dal player.")
             }
             Section {
                 if let server = model.salaServer {

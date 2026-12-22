@@ -33,7 +33,7 @@ struct LoginView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
             } footer: {
-                Text("L'indirizzo di Jellyfin nella rete di casa.")
+                Text("L'indirizzo di Jellyfin nella rete di casa, o quello di Tailscale se lo usi da fuori.")
             }
             Section {
                 TextField("Nome utente", text: $username)

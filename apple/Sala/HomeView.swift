@@ -108,6 +108,7 @@ struct HallHome: View {
                 .modifier(RunsHall(hall: hall))
                 .accessibilityRepresentation { posterButtons }
             if !projection.leaving { overlay.transition(.opacity) }
+            SlowOpening(projection: projection)
         }
         .ignoresSafeArea()
         .toolbarVisibility(projection.leaving ? .hidden : .automatic, for: .tabBar)
@@ -344,6 +345,7 @@ struct FlatHome: View {
             .padding(.bottom, 30)
         }
         .background(Color.black)
+        .overlay { SlowOpening(projection: projection) }
         .refreshable { await shelf.load(model) }
         .onChange(of: model.playing == nil) { _, closed in if closed { projection.closed(model: model) } }
         .task(id: shelf.featured.map(\.id)) {

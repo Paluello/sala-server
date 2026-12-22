@@ -24,15 +24,11 @@ permissions:
   contents: write
 
 jobs:
+  # SalaKit non usa niente di Apple: si prova su Linux, dove Swift c'è già e non si aspetta un Mac.
   salakit-tests:
-    runs-on: macos-26
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Select newest Xcode 26
-        run: |
-          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
-          if [ -z "$XCODE" ]; then echo "No Xcode 26 on this runner"; exit 1; fi
-          sudo xcode-select -s "$XCODE"
       - name: Test SalaKit
         working-directory: apple/Packages/SalaKit
         run: swift test

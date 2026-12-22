@@ -6,13 +6,15 @@ import UIKit
 struct PosterImage: View {
     let url: URL?
     var title: String = ""
+    /// The copy kept with a downloaded film: it needs no network.
+    var local: UIImage? = nil
 
     var body: some View {
         Rectangle()
             .fill(Theme.panel)
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .overlay {
-                if Demo.isOn { DemoArt(title: title) } else {
+                if let local { Image(uiImage: local).resizable().scaledToFill() } else if Demo.isOn { DemoArt(title: title) } else {
                     RemoteImage(url: url) {
                         Text(title)
                             .font(.sala(.footnote))
@@ -98,7 +100,7 @@ struct PosterCell: View {
     let movie: Movie
 
     var body: some View {
-        PosterImage(url: model.posterURL(movie), title: movie.title)
+        PosterImage(url: model.posterURL(movie), title: movie.title, local: Downloads.shared.picture(movie.id, wide: false))
             .overlay(alignment: .bottom) {
                 if movie.canResume { ProgressBar(value: movie.progress).padding(7) }
             }

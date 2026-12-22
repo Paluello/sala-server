@@ -121,12 +121,15 @@ public enum JellyfinURLs {
         ])
     }
 
+    static func subtitleFormat(_ stream: MediaStream) -> String {
+        let codec = stream.codec?.lowercased() ?? ""
+        return ["ass", "ssa", "vtt"].contains(codec) ? codec : "srt"
+    }
+
     /// A text subtitle served by Jellyfin as its own file: one kept next to the film (.srt, .ass…),
     /// or one inside the file that Jellyfin extracts. VLC loads it beside the video.
     public static func externalSubtitle(session: JellyfinSession, itemId: String, mediaSourceId: String, stream: MediaStream) -> URL {
-        let codec = stream.codec?.lowercased() ?? ""
-        let format = ["ass", "ssa", "vtt"].contains(codec) ? codec : "srt"
-        return build(session, "Videos/\(itemId)/\(mediaSourceId)/Subtitles/\(stream.index)/0/Stream.\(format)",
+        return build(session, "Videos/\(itemId)/\(mediaSourceId)/Subtitles/\(stream.index)/0/Stream.\(subtitleFormat(stream))",
                      [("api_key", session.accessToken)])
     }
 

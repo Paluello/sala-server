@@ -141,6 +141,7 @@ final class Hall: NSObject, MTKViewDelegate {
         var lit: Float = 0.6
     }
     private struct Wall {
+        var title = ""
         var cards: [Card] = []
         var sign: MTLTexture?
         var signShape: HallEngine.Shape?
@@ -163,7 +164,6 @@ final class Hall: NSObject, MTKViewDelegate {
     /// so the screen stays a straight rectangle and the film can be laid exactly on it.
     private struct Pose {
         var v: SIMD8<Float>   // x, y, z, yaw, screen x, screen y, pin, -
-        static func + (a: Pose, b: Pose) -> Pose { Pose(v: a.v + b.v) }
     }
     private var pose = Pose(v: .zero), speed = SIMD8<Float>.zero, pace: Float = 4.6, placed = false
     private var slide: Float = 0, look: Float = 0, lean = SIMD2<Float>.zero, leanGoal = SIMD2<Float>.zero
@@ -222,8 +222,9 @@ final class Hall: NSObject, MTKViewDelegate {
         let side: Float = place == .left ? -1 : 1
         let posters = Array(posters.prefix(Self.wallLimit))
         let old = walls[side]?.cards ?? []
-        guard old.map(\.poster) != posters else { return }
+        guard old.map(\.poster) != posters || walls[side]?.title != title else { return }
         var wall = Wall()
+        wall.title = title
         wall.half = Float(max(0, posters.count - 1)) * Self.step / 2
         wall.middle = Self.first + wall.half
         let right = HallPlan.right(side: side), normal = HallPlan.normal(side: side), up = SIMD3<Float>(0, 1, 0)

@@ -70,6 +70,7 @@ struct MainView: View {
             if let client = model.client { PlayerScreen(request: request, client: client) }
         }
         .task { await model.countRequests() }
+        .task { await Downloads.shared.sync(model) }
         .task {
             guard Demo.plays, let film = try? await model.client?.movie(userId: "demo", id: "f01") else { return }
             model.present(try? await model.playback(of: film, fromStart: false), animated: false)

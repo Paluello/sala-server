@@ -35,6 +35,8 @@ struct MovieDetailView: View {
     private func reload() async {
         guard let client = model.client, let session = model.session else { return }
         error = nil
+        let saved = Downloads.shared.film(movie.id)
+        if let saved, saved.finished { movie = saved.movieNow }   // complete even without the network
         for attempt in 0..<2 {
             do {
                 movie = try await client.movie(userId: session.userId, id: movie.id)
@@ -42,7 +44,7 @@ struct MovieDetailView: View {
             } catch is CancellationError {
                 return
             } catch {
-                if attempt == 1 { self.error = model.message(for: error) }
+                if attempt == 1, saved?.finished != true { self.error = model.message(for: error) }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -75,7 +77,9 @@ struct MovieInfo: View {
                 }
                 .buttonStyle(.alt)
             }
+            DownloadButton(movie: movie)
         }
+        if let problem = Downloads.shared.problems[movie.id] { Problem(text: problem) }
         if let error = projection.error { Problem(text: error) }
         if let overview = movie.overview, !overview.isEmpty {
             Text(overview).lineSpacing(4).fixedSize(horizontal: false, vertical: true)

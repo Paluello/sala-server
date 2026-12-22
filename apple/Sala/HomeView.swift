@@ -9,6 +9,9 @@ final class HomeShelf {
     private(set) var latest: [Movie] = []
     private(set) var loaded = false
     private(set) var error: String?
+    /// Jellyfin cannot be reached: Home shows the films kept on the device.
+    private(set) var offline = false
+    var latestTitle: String { offline ? "Scaricati" : "Aggiunti di recente" }
 
     var isEmpty: Bool { resume.isEmpty && latest.isEmpty }
 
@@ -25,10 +28,19 @@ final class HomeShelf {
             async let l = client.latestMovies(userId: session.userId)
             (resume, latest) = try await (r, l)
             error = nil
+            offline = false
         } catch is CancellationError {
             return   // The tab was left halfway: the .task runs again when it comes back.
         } catch {
-            self.error = model.message(for: error)
+            let kept = Downloads.shared.ready.map(\.movieNow)
+            if kept.isEmpty {
+                self.error = model.message(for: error)
+            } else {
+                offline = true
+                resume = kept.filter(\.canResume)
+                latest = kept
+                self.error = nil
+            }
         }
         loaded = true
     }
@@ -164,7 +176,7 @@ struct HallHome: View {
                     }
                     Spacer()
                     if !shelf.latest.isEmpty {
-                        side("Aggiunti di recente", "chevron.right", leading: false) { go(.right) }
+                        side(shelf.latestTitle, "chevron.right", leading: false) { go(.right) }
                     }
                 }
                 .padding(.horizontal, 24)
@@ -211,7 +223,7 @@ struct HallHome: View {
                 Button("\(movie.title), \(Format.remaining(movie))") { putOnScreen(movie.id) }
             }
             ForEach(shelf.latest.prefix(Hall.wallLimit)) { movie in
-                Button("\(movie.title), aggiunto di recente") { putOnScreen(movie.id) }
+                Button("\(movie.title), \(shelf.latestTitle.lowercased())") { putOnScreen(movie.id) }
             }
         }
     }
@@ -238,7 +250,7 @@ struct HallHome: View {
         guard let film else { return }
         light(film)
         hall.hang(shelf.resume.map { .init(id: $0.id, progress: $0.progress) }, title: "Continua a guardare", on: .left)
-        hall.hang(shelf.latest.map { .init(id: $0.id, progress: $0.canResume ? $0.progress : 0) }, title: "Aggiunti di recente", on: .right)
+        hall.hang(shelf.latest.map { .init(id: $0.id, progress: $0.canResume ? $0.progress : 0) }, title: shelf.latestTitle, on: .right)
         for movie in all where hall.needsArt(movie.id) {
             Task { if let art = await model.poster(of: movie) { hall.setArt(art, for: movie.id) } }
         }
@@ -292,7 +304,7 @@ struct FlatHome: View {
                 if let film {
                     hero(film)
                     if !shelf.resume.isEmpty { PosterRow(title: "Continua a guardare", movies: shelf.resume) }
-                    if !shelf.latest.isEmpty { PosterRow(title: "Aggiunti di recente", movies: shelf.latest) }
+                    if !shelf.latest.isEmpty { PosterRow(title: shelf.latestTitle, movies: shelf.latest) }
                 } else if let error = shelf.error {
                     ErrorBox(message: error) { Task { await shelf.load(model) } }.padding(.top, 160)
                 } else if shelf.loaded {

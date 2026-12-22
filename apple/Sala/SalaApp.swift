@@ -31,6 +31,10 @@ struct SalaApp: App {
 final class SalaDelegate: NSObject, UIApplicationDelegate {
     @MainActor static var watching = false
 
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        Downloads.shared.wakeDone = completionHandler
+    }
+
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         guard UIDevice.current.userInterfaceIdiom == .phone else { return .all }
         return Self.watching ? .landscape : .portrait

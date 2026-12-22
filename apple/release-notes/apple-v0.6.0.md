@@ -4,6 +4,8 @@
 - iPad: premi Riprendi e la vista si avvicina allo schermo finché lo riempie. Nel player il pulsante "In sala" fa il contrario: il film resta sullo schermo, con la sala intorno.
 - iPad: la sala si muove un poco quando inclini l'iPad. Si spegne in Impostazioni, e con Riduci movimento sta ferma.
 - iPhone: Home nuova, con lo schermo in alto, la luce del film sulla pagina e le poltrone davanti. Scorri di lato per cambiare film. I film si guardano in orizzontale.
+- Scarica i film su iPad e iPhone e guardali senza rete: il file originale o una versione più leggera, con lo spazio che occupa scritto prima. Il punto a cui sei arrivato torna su Jellyfin quando c'è rete. Li gestisci in Impostazioni.
+- Senza rete la Home mostra i film scaricati.
 - Riprendi il film direttamente dalla Home, senza passare dalla scheda.
 - I pulsanti e le barre prendono il colore del film che hai davanti. Caratteri nuovi per titoli e testi.
 - Film: scegli tra Da finire, 4K e i generi che hai in libreria.

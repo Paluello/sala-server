@@ -47,6 +47,13 @@ struct SettingsView: View {
                 }
             }
             Section {
+                NavigationLink {
+                    DownloadsView()
+                } label: {
+                    LabeledContent("Film scaricati", value: Downloads.shared.ready.isEmpty ? "Nessuno" : "\(Downloads.shared.ready.count)")
+                }
+            }
+            Section {
                 if let server = model.salaServer {
                     LabeledContent("Indirizzo", value: server.baseURL.absoluteString)
                     LabeledContent("Stato", value: serverState)

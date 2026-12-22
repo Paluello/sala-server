@@ -549,7 +549,7 @@ struct PlayerScreen: View {
         HStack(spacing: 8) {
             barButton(.audio, "Audio", "speaker.wave.2")
             barButton(.subtitles, "Sottotitoli", controller.currentSubtitle >= 0 ? "captions.bubble.fill" : "captions.bubble")
-            barButton(.quality, controller.quality == .original ? "Qualità" : controller.quality.label, "dial.medium")
+            if !request.isLocal { barButton(.quality, controller.quality == .original ? "Qualità" : controller.quality.label, "dial.medium") }
             barButton(.speed, controller.rate == 1 ? "Velocità" : Self.rateText(controller.rate), "gauge.with.dots.needle.67percent")
             Spacer(minLength: 0)
             if !around {

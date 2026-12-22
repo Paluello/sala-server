@@ -6,12 +6,13 @@ struct AllMoviesView: View {
     @Environment(\.horizontalSizeClass) private var width
 
     enum Filter: Hashable {
-        case all, unfinished, fourK, genre(String)
+        case all, unfinished, saved, fourK, genre(String)
 
         var title: String {
             switch self {
             case .all: "Tutti"
             case .unfinished: "Da finire"
+            case .saved: "Scaricati"
             case .fourK: "4K"
             case .genre(let name): name
             }
@@ -35,7 +36,7 @@ struct AllMoviesView: View {
             VStack(alignment: .leading, spacing: 20) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach([.all, .unfinished, .fourK] + genres.map(Filter.genre), id: \.self) { choice in
+                        ForEach([.all, .unfinished] + (Downloads.shared.ready.isEmpty && filter != .saved ? [] : [.saved]) + [.fourK] + genres.map(Filter.genre), id: \.self) { choice in
                             Chip(title: choice.title, on: choice == filter) { filter = choice }
                         }
                     }
@@ -100,6 +101,8 @@ struct AllMoviesView: View {
                     Button { model.titleToAdd = search; model.tab = .discover } label: { Label("Cercalo tra i film nuovi", systemImage: "plus") }
                         .buttonStyle(.main)
                 }
+            } else if filter == .saved {
+                ContentUnavailableView("Nessun film scaricato", systemImage: "arrow.down.to.line", description: Text("Apri un film e tocca Scarica: lo guardi anche senza rete."))
             } else if filter == .unfinished {
                 ContentUnavailableView("Niente da finire", systemImage: "checkmark", description: Text("I film che lasci a metà compaiono qui."))
             } else {
@@ -130,6 +133,13 @@ struct AllMoviesView: View {
     }
 
     private func loadPage(_ current: Int) async {
+        if filter == .saved {
+            movies = Downloads.shared.ready.map(\.movieNow).filter { search.isEmpty || $0.title.localizedStandardContains(search) }
+            total = movies.count
+            loaded = true
+            error = nil
+            return
+        }
         guard let client = model.client, let session = model.session else { return }
         loading = true
         var genre: String?
@@ -148,6 +158,7 @@ struct AllMoviesView: View {
             // The view went away or a new search started: the next .task starts over.
         } catch {
             guard current == generation else { return }
+            if movies.isEmpty, !Downloads.shared.ready.isEmpty { filter = .saved; return }   // no network: the films kept here
             self.error = model.message(for: error)
         }
         if current == generation { loading = false }

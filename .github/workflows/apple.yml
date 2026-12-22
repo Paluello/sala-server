@@ -1,12 +1,11 @@
 name: App Apple
 
 # Compila l'app Sala (cartella apple/) e prepara l'.ipa non firmata per AltStore.
-# Su push di un tag "apple-v*" crea anche una release in bozza con l'.ipa allegata.
+# La release si pubblica a mano, con il campo "version".
 
 on:
   push:
     paths: ['apple/**', '.github/workflows/apple.yml']
-    tags: ['apple-v*']
   pull_request:
     paths: ['apple/**', '.github/workflows/apple.yml']
   workflow_dispatch:
@@ -16,7 +15,7 @@ on:
         required: false
         default: ""
       screens:
-        description: "Fai le schermate iPad in modalità demo (commit in apple/docs/screens)"
+        description: "Fai le schermate iPad e iPhone in modalità demo (commit in apple/docs/screens)"
         type: boolean
         required: false
         default: false
@@ -26,7 +25,7 @@ permissions:
 
 jobs:
   salakit-tests:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: Select newest Xcode 26
@@ -39,7 +38,7 @@ jobs:
         run: swift test
 
   ipa:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -96,19 +95,11 @@ jobs:
             apple/build/Sala.ipa
             apple/build/altstore-app.json
             apple/build/sala-icon.png
-      - name: Tag release
-        if: startsWith(github.ref, 'refs/tags/apple-v')
-        uses: softprops/action-gh-release@v2
-        with:
-          draft: false
-          prerelease: true
-          files: apple/build/Sala.ipa
-          generate_release_notes: true
 
   screens:
     if: inputs.screens
-    runs-on: macos-15
-    timeout-minutes: 40
+    runs-on: macos-26
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Select newest Xcode 26
@@ -118,56 +109,116 @@ jobs:
       - name: Generate project
         working-directory: apple
         run: brew install xcodegen && xcodegen generate
-      - name: Pick and boot an iPad simulator
+      # VLCKit pesa quasi 800 MB: scaricarlo ogni volta è la parte più lunga.
+      - uses: actions/cache@v4
+        with:
+          path: apple/pacchetti
+          key: vlckit-3.6.0
+      - name: Pick and boot the simulators
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          pick() {
+            xcrun simctl list devices available -j | python3 -c '
           import json, sys
           data = json.load(sys.stdin)["devices"]
           runtimes = sorted((r for r in data if "iOS-26" in r), reverse=True)
-          for want in ("iPad Pro 11", "iPad Air 11", "iPad Pro", "iPad Air", "iPad"):
+          for want in sys.argv[1:]:
               for r in runtimes:
                   for d in data[r]:
                       if d["name"].startswith(want):
                           print(d["udid"]); sys.exit()
-          ')
-          echo "UDID=$UDID" >> "$GITHUB_ENV"
-          xcrun simctl boot "$UDID"
-          xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl ui "$UDID" appearance dark
-          xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3
+          ' "$@"
+          }
+          IPAD=$(pick "iPad Pro 11" "iPad Air 11" "iPad Pro" "iPad Air" "iPad")
+          IPHONE=$(pick "iPhone 17 Pro" "iPhone 17" "iPhone 16 Pro" "iPhone")
+          echo "IPAD=$IPAD" >> "$GITHUB_ENV"
+          echo "IPHONE=$IPHONE" >> "$GITHUB_ENV"
+          for d in "$IPAD" "$IPHONE"; do
+            xcrun simctl boot "$d"
+            xcrun simctl bootstatus "$d" -b
+            xcrun simctl ui "$d" appearance dark
+            xcrun simctl status_bar "$d" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3
+          done
       - name: Build for the simulator
         working-directory: apple
         run: |
+          set -o pipefail
           xcodebuild -project Sala.xcodeproj -scheme Sala -configuration Debug \
-            -destination "id=$UDID" -derivedDataPath build -skipPackagePluginValidation \
-            build CODE_SIGNING_ALLOWED=NO | tail -5
-          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Sala.app
+            -destination "id=$IPAD" -derivedDataPath build -clonedSourcePackagesDirPath pacchetti -skipPackagePluginValidation \
+            build CODE_SIGNING_ALLOWED=NO > build.log || { grep "error:" build.log | sort -u | head -60; exit 1; }
+          for d in "$IPAD" "$IPHONE"; do
+            xcrun simctl install "$d" build/Build/Products/Debug-iphonesimulator/Sala.app
+          done
+      # Il film non parte nel simulatore: nel player si vedono i comandi sopra la sua immagine.
       - name: Take screenshots
         working-directory: apple
         run: |
           mkdir -p docs/screens
           shot() {
-            name=$1; shift
-            xcrun simctl terminate "$UDID" me.paluello.sala 2>/dev/null || true
-            xcrun simctl launch "$UDID" me.paluello.sala -SalaDemo "$@"
-            sleep 8
-            xcrun simctl io "$UDID" screenshot "docs/screens/$name.png"
+            device=$1; name=$2; shift 2
+            xcrun simctl terminate "$device" me.paluello.sala 2>/dev/null || true
+            xcrun simctl launch "$device" me.paluello.sala -SalaDemo "$@"
+            sleep 9
+            xcrun simctl io "$device" screenshot "docs/screens/$name.png"
+            if { [ "$device" = "$IPAD" ] && [ -n "$landscape" ]; } || [ "$name" = iphone-player ]; then
+              sips -r 270 "docs/screens/$name.png" > /dev/null
+            fi
           }
-          shot home -SalaDemoRoute home -SalaDemoLandscape
-          shot tutti -SalaDemoRoute all -SalaDemoLandscape
-          shot scheda -SalaDemoRoute movie -SalaDemoLandscape
-          shot scheda-nuovo -SalaDemoRoute movie -SalaDemoMovie f03 -SalaDemoLandscape
-          shot aggiungi -SalaDemoRoute discover -SalaDemoSearch faro
-          shot in-arrivo -SalaDemoRoute requests
-          shot impostazioni -SalaDemoRoute settings -SalaDemoLandscape
-          shot accesso -SalaDemoRoute login -SalaDemoLandscape
-          shot home-verticale -SalaDemoRoute home
-          shot scheda-verticale -SalaDemoRoute movie
+          turn() {
+            xcodebuild test -project Sala.xcodeproj -scheme Gira -destination "id=$IPAD" \
+              -derivedDataPath build-gira -clonedSourcePackagesDirPath pacchetti > gira.log 2>&1 &
+            job=$!
+            # Se il test si blocca, dopo cinque minuti si va avanti in verticale.
+            for _ in $(seq 60); do
+              kill -0 $job 2>/dev/null || break
+              sleep 5
+            done
+            if kill $job 2>/dev/null; then echo "Gira: bloccato"; tail -20 gira.log; return 1; fi
+            wait $job || { tail -30 gira.log; return 1; }
+          }
+          landscape=""
+          pad() { shot "$IPAD" "$@"; }
+          phone() { shot "$IPHONE" "$@"; }
+          # La prima apertura è lenta: scalda il simulatore senza tenere la schermata.
+          # L'iPhone va avanti per conto suo mentre si fotografa l'iPad.
+          {
+            phone scarto-iphone -SalaDemoRoute home
+            phone iphone-home -SalaDemoRoute home
+            phone iphone-scheda -SalaDemoRoute movie
+            phone iphone-player -SalaDemoRoute player
+            phone iphone-tutti -SalaDemoRoute all
+            phone iphone-aggiungi -SalaDemoRoute discover
+            phone iphone-in-arrivo -SalaDemoRoute requests
+            phone iphone-impostazioni -SalaDemoRoute settings
+            phone iphone-accesso -SalaDemoRoute login
+          } > iphone.log 2>&1 &
+          pad scarto -SalaDemoRoute home
+          pad home-verticale -SalaDemoRoute home
+          pad scheda-verticale -SalaDemoRoute movie
+          pad parete-verticale -SalaDemoWall left
+          # simctl non sa girare l'iPad: lo fa un piccolo test, poi le immagini si raddrizzano.
+          if turn; then landscape=1; fi
+          pad home -SalaDemoRoute home
+          pad parete-sinistra -SalaDemoWall left
+          pad parete-destra -SalaDemoWall right
+          pad scheda -SalaDemoRoute movie
+          pad in-sala -SalaDemoRoute player -SalaDemoAround
+          pad player -SalaDemoRoute player -SalaDemoPanel subtitles
+          pad tutti -SalaDemoRoute all
+          pad aggiungi -SalaDemoRoute discover
+          pad in-arrivo -SalaDemoRoute requests
+          pad impostazioni -SalaDemoRoute settings
+          pad accesso -SalaDemoRoute login
+          pad aggiungi-ricerca -SalaDemoRoute discover -SalaDemoSearch faro
+          wait
+          rm -f docs/screens/scarto.png docs/screens/scarto-iphone.png docs/screens/scheda-nuovo.png
+          xcrun simctl spawn "$IPAD" log show --last 15m --style compact --predicate 'eventMessage CONTAINS "Sala:"' | tail -20
           ls -l docs/screens
       - name: Commit screenshots
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git add apple/docs/screens
           git commit -m "Schermate app Sala (modalità demo)" || exit 0
+          git pull --no-rebase --no-edit
           git push

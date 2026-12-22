@@ -9,10 +9,15 @@ struct PlaybackRequest: Identifiable {
     let deviceId: String
     let startSeconds: Double
     let quality: StreamQuality
+    /// The folder of a downloaded film: everything is read from there.
+    var folder: URL? = nil
+    var fileName = ""
+    var isLocal: Bool { folder != nil }
     /// One id for the whole viewing: Jellyfin ties the conversion and the "continua a guardare" reports to it.
     let playSessionId = UUID().uuidString
 
     func url(quality: StreamQuality, audioStreamIndex: Int?) -> URL {
+        if let folder { return folder.appending(path: fileName) }
         if quality.isConverted {
             return JellyfinURLs.converted(session: session, deviceId: deviceId, itemId: movie.id, mediaSourceId: source.id,
                                           playSessionId: playSessionId, quality: quality, audioStreamIndex: audioStreamIndex)
@@ -24,11 +29,15 @@ struct PlaybackRequest: Identifiable {
     /// Subtitle files VLC loads beside the video. With the original file VLC already reads the subtitles inside it,
     /// so only the separate ones are added; a converted stream carries none, so every text subtitle comes this way.
     func subtitleFiles(quality: StreamQuality) -> [MediaStream] {
-        quality.isConverted ? (source.embeddedSubtitles + source.externalSubtitles).filter(\.isTextSubtitle) : source.externalSubtitles
+        if let folder {
+            return source.externalSubtitles.filter { FileManager.default.fileExists(atPath: folder.appending(path: SavedFilm.subtitleName($0)).path) }
+        }
+        return quality.isConverted ? (source.embeddedSubtitles + source.externalSubtitles).filter(\.isTextSubtitle) : source.externalSubtitles
     }
 
     func subtitleURL(_ stream: MediaStream) -> URL {
-        JellyfinURLs.externalSubtitle(session: session, itemId: movie.id, mediaSourceId: source.id, stream: stream)
+        if let folder { return folder.appending(path: SavedFilm.subtitleName(stream)) }
+        return JellyfinURLs.externalSubtitle(session: session, itemId: movie.id, mediaSourceId: source.id, stream: stream)
     }
 }
 
@@ -63,11 +72,14 @@ final class PlaybackReporter: @unchecked Sendable {
 
     func progress(seconds: Double, paused: Bool) {
         guard seconds.isFinite else { return }
+        let id = itemId
+        Task { @MainActor in Downloads.shared.watched(id, to: seconds) }
         let (client, itemId, sourceId, sessionId, method) = (client, itemId, sourceId, playSessionId, method)
         Task { try? await client.reportProgress(itemId: itemId, mediaSourceId: sourceId, playSessionId: sessionId, seconds: seconds, isPaused: paused, method: method) }
     }
 
     func stop(seconds: Double) {
+        if seconds > 0 { let id = itemId; Task { @MainActor in Downloads.shared.watched(id, to: seconds) } }
         let position = seconds.isFinite ? seconds : 0
         let (client, itemId, sourceId, sessionId) = (client, itemId, sourceId, playSessionId)
         Task { try? await client.reportStopped(itemId: itemId, mediaSourceId: sourceId, playSessionId: sessionId, seconds: position) }

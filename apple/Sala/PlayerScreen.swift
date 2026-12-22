@@ -18,7 +18,7 @@ enum SubtitleSize: String, CaseIterable {
         case .small: "Piccoli"
         case .normal: "Normali"
         case .large: "Grandi"
-        case .huge: "Molto grandi"
+        case .huge: "Enormi"
         }
     }
 
@@ -37,9 +37,15 @@ enum SubtitleSize: String, CaseIterable {
 @Observable
 final class VLCController {
     let player = VLCMediaPlayer()
+    /// Where VLC draws. It stays the same view while it moves between the whole display and the hall's screen.
+    let surface = UIView()
+    /// True once the film's own picture is there.
+    var started = false
     let request: PlaybackRequest
     var isPlaying = false
     var isBuffering = true
+    /// It has been waiting for about ten seconds: the connection does not keep up with this quality.
+    var isSlow = false
     var time: Double = 0
     var length: Double = 0
     var audioTracks: [Track] = []
@@ -65,6 +71,7 @@ final class VLCController {
     @ObservationIgnored private var lastReport = Date.distantPast
     @ObservationIgnored private var lastTimeMs: Int32 = -1
     @ObservationIgnored private var stalledTicks = 0
+    @ObservationIgnored private var waitingTicks = 0
     @ObservationIgnored private let reporter: PlaybackReporter
     @ObservationIgnored private var viewSize: CGSize = .zero
     @ObservationIgnored private var subtitleNames: [String] = []
@@ -81,6 +88,11 @@ final class VLCController {
         let preferred = audioStreams.first { $0.isDefault == true } ?? audioStreams.first
         self.convertedAudio = preferred?.index
         length = request.movie.durationSeconds
+        surface.backgroundColor = .black
+        // VLC adds its own subviews here: keep touches for the SwiftUI layer above.
+        surface.isUserInteractionEnabled = false
+        surface.alpha = 0
+        player.drawable = surface
         open(at: request.startSeconds)
     }
 
@@ -97,11 +109,13 @@ final class VLCController {
         // Jellyfin's names ("Italiano - AC3 5.1") are clearer than the file's ("Track 1"). VLC lists the
         // subtitles inside the file first, then the files added beside it.
         let files = request.subtitleFiles(quality: quality)
-        subtitleNames = (quality.isConverted ? [] : request.source.embeddedSubtitles).map(Self.name) + files.map(Self.name)
+        subtitleNames = MediaStream.names((quality.isConverted ? [] : request.source.embeddedSubtitles) + files)
         time = seconds
         lastTimeMs = -1
         stalledTicks = 0
         isBuffering = true
+        waitingTicks = 0
+        isSlow = false
         failed = false
     }
 
@@ -111,11 +125,8 @@ final class VLCController {
         }
     }
 
-    func attach(to view: UIView) {
-        player.drawable = view
-    }
-
     func start() {
+        if Demo.isOn { return startDemo() }
         player.play()
         addSubtitleFiles()
         reporter.start(seconds: time)
@@ -123,6 +134,16 @@ final class VLCController {
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+    }
+
+    /// Screenshots have no film to play: the controls stand over its picture.
+    private func startDemo() {
+        isBuffering = false
+        isPlaying = true
+        time = request.startSeconds + 1
+        audioTracks = zip(1..., MediaStream.names(audioStreams)).map { Track(id: $0, name: $1) }
+        subtitleTracks = zip(1..., subtitleNames).map { Track(id: $0, name: $1) }
+        currentAudio = 1
     }
 
     /// Stops off the main thread: VLC's stop can take seconds on a network file, and the screen must close at once.
@@ -179,11 +200,20 @@ final class VLCController {
         reopen()
     }
 
+    /// What to try when the connection is too slow for this one.
+    var lighterQuality: StreamQuality? {
+        switch quality {
+        case .original, .high: .medium
+        case .medium: .low
+        case .low: nil
+        }
+    }
+
     /// The audio choices: VLC's tracks for the original file; Jellyfin's for a converted stream,
     /// which carries one track, so a change asks Jellyfin for a new stream.
     var audioChoices: [Track] {
         guard quality.isConverted else { return audioTracks }
-        return audioStreams.map { Track(id: Int32($0.index), name: Self.name($0)) }
+        return zip(audioStreams, MediaStream.names(audioStreams)).map { Track(id: Int32($0.index), name: $1) }
     }
 
     var selectedAudio: Int32 {
@@ -268,13 +298,19 @@ final class VLCController {
             stalledTicks += 1
         }
         isBuffering = (lastTimeMs <= 0 && !failed) || stalledTicks >= 2
+        waitingTicks = isBuffering ? waitingTicks + 1 : 0
+        if isSlow != (waitingTicks >= 20) { isSlow = waitingTicks >= 20 }
+        if !started, !isBuffering {
+            started = true
+            UIView.animate(withDuration: 0.4) { self.surface.alpha = 1 }
+        }
         if !quality.isConverted, let mediaLength = player.media?.length.intValue, mediaLength > 0 {
             length = Double(mediaLength) / 1000
         } else if length == 0 {
             length = request.movie.durationSeconds
         }
         audioTracks = Self.tracks(names: player.audioTrackNames, ids: player.audioTrackIndexes,
-                                  better: quality.isConverted ? [] : audioStreams.map(Self.name))
+                                  better: quality.isConverted ? [] : MediaStream.names(audioStreams))
         subtitleTracks = Self.tracks(names: player.videoSubTitlesNames, ids: player.videoSubTitlesIndexes, better: subtitleNames)
         currentAudio = player.currentAudioTrackIndex
         currentSubtitle = player.currentVideoSubTitleIndex
@@ -297,24 +333,13 @@ final class VLCController {
         guard !better.isEmpty, found.count == better.count else { return found }
         return zip(found, better).map { Track(id: $0.id, name: $1) }
     }
-
-    static func name(_ stream: MediaStream) -> String {
-        if let title = stream.displayTitle, !title.isEmpty { return title }
-        if let language = stream.language { return Locale.current.localizedString(forLanguageCode: language)?.capitalized ?? language }
-        return stream.codec?.uppercased() ?? "Traccia \(stream.index)"
-    }
 }
 
 struct VLCVideoView: UIViewRepresentable {
     let controller: VLCController
 
     func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.backgroundColor = .black
-        // VLC adds its own subviews here: keep touches for the SwiftUI layer above.
-        view.isUserInteractionEnabled = false
-        controller.attach(to: view)
-        return view
+        controller.surface
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {}
@@ -335,15 +360,22 @@ enum PlayerPanel: String, Identifiable {
     }
 }
 
-struct VLCPlayerScreen: View {
-    @Environment(\.dismiss) private var dismiss
+/// The film: on the whole display, or on the screen of the hall with walls and seats around ("In sala", iPad only).
+struct PlayerScreen: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.verticalSizeClass) private var height
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let request: PlaybackRequest
     @State private var controller: VLCController
     @State private var showControls = true
     @State private var scrubbing: Double?
     @State private var hideTask: Task<Void, Never>?
     @State private var panel: PlayerPanel?
+    @State private var hall: Hall?
+    @State private var around = false
+    @State private var picture: UIImage?
+    @State private var closing = false
 
     init(request: PlaybackRequest, client: JellyfinClient) {
         self.request = request
@@ -353,10 +385,20 @@ struct VLCPlayerScreen: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            VLCVideoView(controller: controller)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { controller.viewResized($0) }
+            Group {
+                if AppModel.hasHall {
+                    if let hall { HallView(hall: hall, video: controller.surface).accessibilityHidden(true) }
+                } else {
+                    // Until the first frame arrives, the film's picture keeps its place.
+                    Color.black
+                        .overlay { if let picture { Image(uiImage: picture).resizable().scaledToFit() } }
+                        .overlay { VLCVideoView(controller: controller) }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { controller.viewResized($0) }
 
             // A clear layer above the picture: a tap shows or hides the controls, a pinch fills or fits the screen.
             Color.clear
@@ -364,6 +406,7 @@ struct VLCPlayerScreen: View {
                 .ignoresSafeArea()
                 .onTapGesture { backgroundTapped() }
                 .gesture(MagnifyGesture().onEnded { value in
+                    guard !around else { return }
                     if value.magnification > 1.1 { controller.setFill(true) }
                     if value.magnification < 0.9 { controller.setFill(false) }
                 })
@@ -379,10 +422,20 @@ struct VLCPlayerScreen: View {
                          ? "Jellyfin non riesce a convertirlo. Prova la qualità Originale."
                          : "Controlla che il server sia raggiungibile e riprova.")
                 } actions: {
-                    Button("Chiudi", action: close).buttonStyle(.borderedProminent)
+                    Button("Chiudi", action: close).buttonStyle(.main)
                 }
             }
-            if showControls { controls.transition(.opacity) }
+            if showControls, !closing { controls.transition(.opacity) }
+            if controller.isSlow, !controller.failed, !request.isLocal, panel == nil, let lighter = controller.lighterQuality {
+                VStack(spacing: 12) {
+                    Text("La connessione è lenta per questa qualità.")
+                    Button("Passa a \(lighter.label)") { controller.setQuality(lighter) }.buttonStyle(.main)
+                }
+                .padding(20)
+                .background(.regularMaterial, in: .rect(cornerRadius: 26))
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, height == .compact ? 110 : 170)
+            }
             if let panel {
                 panelView(panel)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -390,11 +443,51 @@ struct VLCPlayerScreen: View {
         }
         .statusBarHidden(!showControls)
         .persistentSystemOverlays(showControls ? .automatic : .hidden)
+        .tint(.white)
         .onAppear {
+            SalaDelegate.turnPhone(watching: true)
+            openHall()
             controller.start()
-            scheduleHide()
+            if Demo.isOn { panel = Demo.value(after: "-SalaDemoPanel").flatMap(PlayerPanel.init) } else { scheduleHide() }
         }
+        .task {
+            picture = await model.picture(of: request.movie)
+            hall?.show(picture, id: request.movie.id, cut: true)
+        }
+        .onChange(of: controller.started) { runHall() }
+        .onChange(of: phase) { if phase == .background { hall?.isRunning = false } else { runHall() } }
         .onChange(of: controller.ended) { _, ended in if ended { close() } }
+    }
+
+    // MARK: - The hall around the film
+
+    private func openHall() {
+        guard hall == nil, AppModel.hasHall, let new = Hall() else { return }
+        new.still = reduceMotion
+        new.follows = model.hallFollows
+        new.go(.full, cut: true)
+        hall = new
+        around = model.aroundHall || Demo.arguments.contains("-SalaDemoAround")
+        if around { new.go(.theatre, pace: 2.7) }
+        runHall()
+    }
+
+    private func setAround(_ on: Bool) {
+        if on { controller.setFill(false) }
+        withAnimation(.easeOut(duration: 0.2)) { around = on }
+        hall?.go(on ? .theatre : .full, pace: 3)
+        runHall()
+        scheduleHide()
+    }
+
+    /// With the film on the whole display nobody sees the hall: it stops, and the iPad works only for the film.
+    private func runHall() {
+        guard let hall, !closing else { return }
+        hall.isRunning = true
+        Task {
+            try? await Task.sleep(for: .seconds(2.2))
+            if !around, controller.started, !closing { hall.isRunning = false }
+        }
     }
 
     // MARK: - Controls
@@ -411,12 +504,18 @@ struct VLCPlayerScreen: View {
                         Image(systemName: "xmark")
                             .font(.title3.weight(.semibold))
                             .frame(width: 44, height: 44)
-                            .background(.white.opacity(0.15), in: .circle)
                             .contentShape(.circle)
+                            .glassEffect(.regular.interactive(), in: .circle)
                     }
                     .accessibilityLabel("Chiudi")
                     Text(request.movie.title).font(.headline).lineLimit(1)
                     Spacer()
+                    if hall != nil {
+                        Button { setAround(!around) } label: {
+                            Label(around ? "A tutto schermo" : "In sala", systemImage: around ? "arrow.up.left.and.arrow.down.right" : "chair.lounge")
+                        }
+                        .buttonStyle(.alt)
+                    }
                 }
                 Spacer()
                 HStack(spacing: 56) {
@@ -453,7 +552,7 @@ struct VLCPlayerScreen: View {
                         Spacer()
                         Text("-" + Format.clock(max(0, controller.length - (scrubbing ?? controller.time))))
                     }
-                    .font(.caption.monospacedDigit())
+                    .font(.footnote.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.8))
                 }
                 bottomBar.padding(.top, 6)
@@ -466,19 +565,29 @@ struct VLCPlayerScreen: View {
     }
 
     private var bottomBar: some View {
+        // On a narrow display the names go and the icons stay.
+        ViewThatFits(in: .horizontal) {
+            barButtons
+            barButtons.labelStyle(.iconOnly)
+        }
+    }
+
+    private var barButtons: some View {
         HStack(spacing: 8) {
             barButton(.audio, "Audio", "speaker.wave.2")
             barButton(.subtitles, "Sottotitoli", controller.currentSubtitle >= 0 ? "captions.bubble.fill" : "captions.bubble")
-            barButton(.quality, "Qualità · \(controller.quality.label)", "dial.medium")
-            barButton(.speed, controller.rate == 1 ? "Velocità" : "Velocità · \(Self.rateText(controller.rate))", "gauge.with.dots.needle.67percent")
-            Spacer()
-            Button { controller.setFill(!controller.fillScreen); scheduleHide() } label: {
-                Label(controller.fillScreen ? "Mostra tutto" : "Riempi lo schermo",
-                      systemImage: controller.fillScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                    .font(.callout.weight(.medium))
-                    .padding(.horizontal, 12)
-                    .frame(height: 40)
-                    .contentShape(.rect)
+            if !request.isLocal { barButton(.quality, controller.quality == .original ? "Qualità" : controller.quality.label, "dial.medium") }
+            barButton(.speed, controller.rate == 1 ? "Velocità" : Self.rateText(controller.rate), "gauge.with.dots.needle.67percent")
+            Spacer(minLength: 0)
+            if !around {
+                Button { controller.setFill(!controller.fillScreen); scheduleHide() } label: {
+                    Label(controller.fillScreen ? "Mostra tutto" : "Riempi",
+                          systemImage: controller.fillScreen ? "rectangle.arrowtriangle.2.inward" : "rectangle.arrowtriangle.2.outward")
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 12)
+                        .frame(height: 44)
+                        .contentShape(.rect)
+                }
             }
         }
     }
@@ -487,8 +596,10 @@ struct VLCPlayerScreen: View {
         Button { open(target) } label: {
             Label(title, systemImage: icon)
                 .font(.callout.weight(.medium))
+                .lineLimit(1)
+                .fixedSize()
                 .padding(.horizontal, 12)
-                .frame(height: 40)
+                .frame(height: 44)
                 .background(panel == target ? Color.white.opacity(0.2) : Color.clear, in: .capsule)
                 .contentShape(.capsule)
         }
@@ -502,11 +613,11 @@ struct VLCPlayerScreen: View {
             Spacer()
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text(which.title).font(.title3.weight(.bold))
+                    Text(which.title).font(.title3.bold())
                     Spacer()
                     Button { withAnimation(.easeOut(duration: 0.2)) { panel = nil }; scheduleHide() } label: {
                         Image(systemName: "xmark").font(.headline).frame(width: 36, height: 36)
-                            .background(.white.opacity(0.12), in: .circle).contentShape(.circle)
+                            .background(Color(.tertiarySystemFill), in: .circle).contentShape(.circle)
                     }
                     .accessibilityLabel("Chiudi il pannello")
                 }
@@ -524,10 +635,10 @@ struct VLCPlayerScreen: View {
                 .scrollBounceBehavior(.basedOnSize)
             }
             .padding(20)
-            .frame(width: 380)
-            .frame(maxHeight: 560)
-            .background(Color(white: 0.08).opacity(0.94), in: .rect(cornerRadius: 22))
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.08)))
+            .frame(maxWidth: 360)
+            .frame(maxHeight: height == .compact ? 320 : 560)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(.regularMaterial, in: .rect(cornerRadius: 26))
             .padding(.trailing, 24)
         }
         .foregroundStyle(.white)
@@ -561,35 +672,21 @@ struct VLCPlayerScreen: View {
             note("I sottotitoli in immagini (Blu-ray) si vedono solo con la qualità Originale.")
         }
         section("Grandezza")
-        HStack(spacing: 8) {
-            ForEach(SubtitleSize.allCases, id: \.self) { size in
-                Button { controller.setSubtitleSize(size) } label: {
-                    Text(size.label)
-                        .font(.callout.weight(.medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 40)
-                        .background(size == controller.subtitleSize ? Theme.accent : Color.white.opacity(0.1), in: .rect(cornerRadius: 10))
-                        .foregroundStyle(size == controller.subtitleSize ? Color.black : Color.white)
-                        .contentShape(.rect)
-                }
-            }
+        Picker("Grandezza", selection: Binding(get: { controller.subtitleSize }, set: { controller.setSubtitleSize($0) })) {
+            ForEach(SubtitleSize.allCases, id: \.self) { Text($0.label).tag($0) }
         }
+        .pickerStyle(.segmented)
         section("Sincronia")
-        HStack(spacing: 8) {
-            stepButton("minus") { controller.shiftSubtitles(by: -0.5) }
-                .accessibilityLabel("Anticipa di mezzo secondo")
-            Text(Self.delayText(controller.subtitleDelay))
-                .font(.callout.monospacedDigit())
-                .frame(maxWidth: .infinity)
-            stepButton("plus") { controller.shiftSubtitles(by: 0.5) }
-                .accessibilityLabel("Ritarda di mezzo secondo")
-            if controller.subtitleDelay != 0 {
-                Button("Azzera") { controller.shiftSubtitles(by: 0) }
-                    .font(.callout)
-                    .padding(.leading, 6)
-            }
+        Stepper {
+            Text(Self.delayText(controller.subtitleDelay)).monospacedDigit()
+        } onIncrement: {
+            controller.shiftSubtitles(by: 0.5)
+        } onDecrement: {
+            controller.shiftSubtitles(by: -0.5)
+        }
+        .padding(.horizontal, 10)
+        if controller.subtitleDelay != 0 {
+            Button("Azzera") { controller.shiftSubtitles(by: 0) }.foregroundStyle(.tint).padding(.horizontal, 10).frame(minHeight: 36)
         }
         note("Se i sottotitoli arrivano prima delle voci premi +, se arrivano dopo premi −.")
     }
@@ -615,12 +712,12 @@ struct VLCPlayerScreen: View {
             HStack(spacing: 12) {
                 Image(systemName: "checkmark")
                     .font(.callout.weight(.bold))
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(.tint)
                     .opacity(selected ? 1 : 0)
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.body.weight(selected ? .semibold : .regular))
-                    if let detail { Text(detail).font(.caption).foregroundStyle(.white.opacity(0.6)) }
+                    if let detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 0)
             }
@@ -632,19 +729,10 @@ struct VLCPlayerScreen: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func stepButton(_ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).font(.headline).frame(width: 52, height: 40)
-                .background(.white.opacity(0.1), in: .rect(cornerRadius: 10))
-                .contentShape(.rect)
-        }
-    }
-
     private func section(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.caption.weight(.semibold))
-            .tracking(1)
-            .foregroundStyle(.white.opacity(0.55))
+        Text(title)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.secondary)
             .padding(.top, 18)
             .padding(.bottom, 6)
     }
@@ -652,7 +740,7 @@ struct VLCPlayerScreen: View {
     private func note(_ text: String) -> some View {
         Text(text)
             .font(.footnote)
-            .foregroundStyle(.white.opacity(0.6))
+            .foregroundStyle(.secondary)
             .padding(.horizontal, 10)
             .padding(.top, 8)
             .fixedSize(horizontal: false, vertical: true)
@@ -697,8 +785,14 @@ struct VLCPlayerScreen: View {
     }
 
     private func close() {
+        guard !closing else { return }
         hideTask?.cancel()
-        dismiss()
+        closing = true
+        controller.surface.alpha = 0
         controller.close()
+        SalaDelegate.turnPhone(watching: false)
+        model.leftFrom = around ? .theatre : .full
+        model.present(nil, animated: hall == nil)
+        model.playerClosed()
     }
 }

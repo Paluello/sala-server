@@ -41,6 +41,14 @@ final class SalaServerTests: XCTestCase {
         XCTAssertEqual(query(transport.requests.first!, "q"), "matrix")
     }
 
+    func testTrending() async throws {
+        let transport = MockTransport { _ in (200, json(#"{"results":[{"tmdbId":603,"title":"Matrix","inLibrary":false}]}"#)) }
+        let client = SalaServerClient(baseURL: URL(string: "http://nas.local:8585")!, token: "t", transport: transport)
+        let results = try await client.trending()
+        XCTAssertEqual(results.map(\.title), ["Matrix"])
+        XCTAssertEqual(transport.requests.first?.url?.path, "/api/v1/catalog/trending")
+    }
+
     func testServerErrorMessageIsKept() async {
         let transport = MockTransport { _ in (409, json(#"{"error":{"code":"already_in_library","message":"Questo film è già in Jellyfin"}}"#)) }
         let client = SalaServerClient(baseURL: URL(string: "http://nas.local:8585")!, token: "t", transport: transport)
@@ -60,5 +68,6 @@ final class SalaServerTests: XCTestCase {
         let list = try await client.requests()
         XCTAssertEqual(list.first?.stateText, "In arrivo · 42%")
         XCTAssertTrue(list.first?.isAlive ?? false)
+        XCTAssertEqual(list.first?.secondsLeft ?? 0, 4e9 * (1 - 0.4231) / 1.2e6, accuracy: 1)
     }
 }

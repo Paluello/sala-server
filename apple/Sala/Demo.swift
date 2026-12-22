@@ -4,17 +4,19 @@ import SwiftUI
 import UIKit
 
 /// Demo mode for screenshots: `-SalaDemo` opens the app with an invented library and no server.
-/// `-SalaDemoRoute home|all|movie|settings|login` picks the screen, `-SalaDemoLandscape` turns the iPad.
+/// `-SalaDemoRoute home|all|movie|settings|login` picks the screen, `-SalaDemoWall left|right` a wall of the hall.
 enum Demo {
     static let arguments = ProcessInfo.processInfo.arguments
     static let isOn = arguments.contains("-SalaDemo")
     static var route: String { value(after: "-SalaDemoRoute") ?? "home" }
-    static var landscape: Bool { arguments.contains("-SalaDemoLandscape") }
 
     static func value(after flag: String) -> String? {
         guard let i = arguments.firstIndex(of: flag), i + 1 < arguments.count else { return nil }
         return arguments[i + 1]
     }
+
+    /// Opens the player at once, for screenshots of its controls: `-SalaDemoRoute player`.
+    static var plays: Bool { route == "player" }
 
     static let session = JellyfinSession(baseURL: URL(string: "http://demo.invalid:8899")!, serverId: "demo",
                                          userId: "demo", userName: "mattia", accessToken: "demo")
@@ -101,10 +103,11 @@ enum Demo {
                                               "VideoRangeType": f.width > 3000 ? "HDR10" : "SDR"]]
             for (i, a) in f.audio.enumerated() {
                 let codec = a.split(separator: " ").dropFirst().first.map { String($0).lowercased() } ?? "aac"
-                streams.append(["Index": 1 + i, "Type": "Audio", "Codec": codec, "DisplayTitle": a])
+                streams.append(["Index": 1 + i, "Type": "Audio", "Codec": codec, "DisplayTitle": a, "Language": a.hasPrefix("Ita") ? "ita" : "eng",
+                                "Channels": a.hasSuffix("7.1") ? 8 : a.hasSuffix("2.0") ? 2 : 6])
             }
             for (i, s) in f.subs.enumerated() {
-                streams.append(["Index": 10 + i, "Type": "Subtitle", "Codec": s.contains("PGS") ? "PGSSUB" : "subrip", "DisplayTitle": s])
+                streams.append(["Index": 10 + i, "Type": "Subtitle", "Codec": s.contains("PGS") ? "PGSSUB" : "subrip", "DisplayTitle": s, "Language": s.hasPrefix("Ita") ? "ita" : "eng"])
             }
             item["MediaSources"] = [["Id": f.id + "-src", "Container": f.container, "MediaStreams": streams]]
         }
@@ -129,6 +132,8 @@ struct DemoTransport: HTTPTransport {
                 let term = (q("q") ?? "").lowercased()
                 let found: [[String: Any]] = Demo.catalog.filter { term.isEmpty || $0.1.lowercased().contains(String(term.prefix(3))) }.map(Demo.catalogJSON)
                 body = ["results": found] as [String: Any]
+            } else if path.hasSuffix("/catalog/trending") {
+                body = ["results": Demo.catalog.map(Demo.catalogJSON)] as [String: Any]
             } else if path.contains("/movies/"), let id = Int(url.lastPathComponent), let c = Demo.catalog.first(where: { $0.0 == id }) {
                 var movie = Demo.catalogJSON(c)
                 movie["runtimeMinutes"] = 112
@@ -156,14 +161,19 @@ struct DemoTransport: HTTPTransport {
             let items = Demo.films.filter { $0.resume > 0 }.map { Demo.movieJSON($0, full: false) }
             body = ["Items": items, "TotalRecordCount": items.count]
         } else if path.hasSuffix("/Items/Latest") {
-            body = Demo.films.reversed().prefix(10).map { Demo.movieJSON($0, full: false) }
+            body = ["f03", "f15", "f08", "f06", "f09", "f11", "f04"].compactMap { id in Demo.films.first { $0.id == id } }.map { Demo.movieJSON($0, full: false) }
         } else if path.hasSuffix("/Items") {
             var films = Demo.films
             if let search = q("SearchTerm")?.lowercased(), !search.isEmpty { films = films.filter { $0.title.lowercased().contains(search) } }
+            if let genre = q("Genres") { films = films.filter { $0.genres.contains(genre) } }
+            if q("Filters") == "IsResumable" { films = films.filter { $0.resume > 0 } }
+            if q("Is4K") == "true" { films = films.filter { $0.width > 3000 } }
             films.sort { $0.title < $1.title }
             body = ["Items": films.map { Demo.movieJSON($0, full: false) }, "TotalRecordCount": films.count]
         } else if let film = Demo.films.first(where: { path.hasSuffix("/Items/\($0.id)") }) {
             body = Demo.movieJSON(film, full: true)
+        } else if path.hasSuffix("/Genres") {
+            body = ["Items": Set(Demo.films.flatMap(\.genres)).sorted().map { ["Name": $0] }]
         } else if path.hasSuffix("System/Info/Public") {
             body = ["ServerName": "Casa", "Version": "10.10.7", "Id": "demo"]
         }
@@ -172,35 +182,25 @@ struct DemoTransport: HTTPTransport {
     }
 }
 
-/// Invented artwork for demo films: a colour field drawn from the title.
+/// Invented artwork for demo films, drawn for the prototype. Only Debug builds carry the pictures.
 struct DemoArt: View {
     let title: String
-    var showsTitle = true
 
     var body: some View {
-        let stable = Double(title.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 997 }) / 997
-        ZStack(alignment: .bottomLeading) {
-            LinearGradient(colors: [Color(hue: stable, saturation: 0.55, brightness: 0.55),
-                                    Color(hue: (stable + 0.12).truncatingRemainder(dividingBy: 1), saturation: 0.7, brightness: 0.22)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            RadialGradient(colors: [Color(hue: (stable + 0.5).truncatingRemainder(dividingBy: 1), saturation: 0.4, brightness: 0.95).opacity(0.45), .clear],
-                           center: UnitPoint(x: 0.7, y: 0.3), startRadius: 0, endRadius: 260)
-            if showsTitle {
-                Text(title.uppercased())
-                    .font(.system(size: 18, weight: .heavy))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .padding(10)
-                    .minimumScaleFactor(0.5)
-            }
+        if let image = Demo.picture(title, wide: false) {
+            Image(uiImage: image).resizable().scaledToFill()
+        } else {
+            LinearGradient(colors: [Color(red: 0.32, green: 0.12, blue: 0.14), Color(red: 0.09, green: 0.04, blue: 0.05)], startPoint: .top, endPoint: .bottom)
+                .overlay {
+                    Text(title).font(.headline).multilineTextAlignment(.center).foregroundStyle(.white).padding(10).minimumScaleFactor(0.5)
+                }
         }
     }
 }
 
-extension AppModel {
-    @MainActor static func applyDemoOrientation() {
-        guard Demo.isOn, Demo.landscape else { return }
-        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
-        }
+extension Demo {
+    static func picture(_ title: String, wide: Bool) -> UIImage? {
+        let slug = title.lowercased().split { !$0.isASCII || !$0.isLetter }.joined(separator: "-")
+        return UIImage(named: "demo-\(slug)-\(wide ? "wide" : "poster").jpg")
     }
 }

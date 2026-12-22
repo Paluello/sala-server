@@ -35,7 +35,7 @@ extension JellyfinClient {
     }
 
     public func movies(userId: String, sort: MovieSort = .name, descending: Bool = false, search: String? = nil,
-                       genre: String? = nil, startIndex: Int = 0, limit: Int = 100) async throws -> MoviesPage {
+                       genre: String? = nil, onlyResumable: Bool = false, only4K: Bool = false, startIndex: Int = 0, limit: Int = 100) async throws -> MoviesPage {
         var query = [
             URLQueryItem(name: "IncludeItemTypes", value: "Movie"),
             URLQueryItem(name: "Recursive", value: "true"),
@@ -50,7 +50,24 @@ extension JellyfinClient {
             query.append(URLQueryItem(name: "SearchTerm", value: search))
         }
         if let genre { query.append(URLQueryItem(name: "Genres", value: genre)) }
+        if onlyResumable { query.append(URLQueryItem(name: "Filters", value: "IsResumable")) }
+        if only4K { query.append(URLQueryItem(name: "Is4K", value: "true")) }
         return try await get("Users/\(userId)/Items", query: query)
+    }
+
+    /// The genres the film library really has, in alphabetical order.
+    public func genres(userId: String) async throws -> [String] {
+        struct Page: Decodable {
+            struct Genre: Decodable { let Name: String }
+            let Items: [Genre]
+        }
+        let page: Page = try await get("Genres", query: [
+            URLQueryItem(name: "UserId", value: userId),
+            URLQueryItem(name: "IncludeItemTypes", value: "Movie"),
+            URLQueryItem(name: "Recursive", value: "true"),
+            URLQueryItem(name: "SortBy", value: "SortName"),
+        ])
+        return page.Items.map(\.Name)
     }
 
     /// One film with its files and their audio and subtitle tracks.
@@ -104,12 +121,15 @@ public enum JellyfinURLs {
         ])
     }
 
+    static func subtitleFormat(_ stream: MediaStream) -> String {
+        let codec = stream.codec?.lowercased() ?? ""
+        return ["ass", "ssa", "vtt"].contains(codec) ? codec : "srt"
+    }
+
     /// A text subtitle served by Jellyfin as its own file: one kept next to the film (.srt, .ass…),
     /// or one inside the file that Jellyfin extracts. VLC loads it beside the video.
     public static func externalSubtitle(session: JellyfinSession, itemId: String, mediaSourceId: String, stream: MediaStream) -> URL {
-        let codec = stream.codec?.lowercased() ?? ""
-        let format = ["ass", "ssa", "vtt"].contains(codec) ? codec : "srt"
-        return build(session, "Videos/\(itemId)/\(mediaSourceId)/Subtitles/\(stream.index)/0/Stream.\(format)",
+        return build(session, "Videos/\(itemId)/\(mediaSourceId)/Subtitles/\(stream.index)/0/Stream.\(subtitleFormat(stream))",
                      [("api_key", session.accessToken)])
     }
 

@@ -18,8 +18,11 @@ public struct UserData: Codable, Sendable, Equatable {
     public let played: Bool?
     public let playedPercentage: Double?
     public let isFavorite: Bool?
+    public let lastPlayedDate: String?
 
-    public init(playbackPositionTicks: Int64? = nil, played: Bool? = nil, playedPercentage: Double? = nil, isFavorite: Bool? = nil) {
+    public init(playbackPositionTicks: Int64? = nil, played: Bool? = nil, playedPercentage: Double? = nil, isFavorite: Bool? = nil,
+                lastPlayedDate: String? = nil) {
+        self.lastPlayedDate = lastPlayedDate
         self.playbackPositionTicks = playbackPositionTicks
         self.played = played
         self.playedPercentage = playedPercentage
@@ -28,7 +31,7 @@ public struct UserData: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case playbackPositionTicks = "PlaybackPositionTicks", played = "Played"
-        case playedPercentage = "PlayedPercentage", isFavorite = "IsFavorite"
+        case playedPercentage = "PlayedPercentage", isFavorite = "IsFavorite", lastPlayedDate = "LastPlayedDate"
     }
 }
 

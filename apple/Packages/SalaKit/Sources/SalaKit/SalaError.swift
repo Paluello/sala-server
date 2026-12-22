@@ -19,6 +19,7 @@ public enum SalaError: Error, Equatable, Sendable {
         case .timedOut: "Il server risponde troppo lentamente."
         case .unsupportedVersion(let version): "Jellyfin \(version) è troppo vecchio: serve la 10.10 o più recente."
         case .invalidCredentials: "Nome utente o password sbagliati."
+        case .http(503): "Il server si sta avviando. Riprova tra un minuto."
         case .http(let code): "Il server ha risposto con un errore (\(code))."
         case .decoding: "Il server ha risposto in un modo che non capisco."
         case .server(_, let message): message

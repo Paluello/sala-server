@@ -53,6 +53,44 @@ final class LibraryTests: XCTestCase {
         XCTAssertTrue(source.subtitles.first?.isGraphicSubtitle ?? false)
     }
 
+    func testFiltersAndGenres() async throws {
+        let transport = MockTransport { request in
+            (200, json(request.url!.path == "/Genres" ? #"{"Items":[{"Name":"Dramma","Id":"g1"},{"Name":"Thriller","Id":"g2"}]}"# : #"{"Items":[],"TotalRecordCount":0}"#))
+        }
+        let client = JellyfinClient(session: testSession, identity: testIdentity, transport: transport)
+        _ = try await client.movies(userId: "u1", genre: "Dramma", onlyResumable: true, only4K: true)
+        let request = transport.requests[0]
+        XCTAssertEqual(query(request, "Genres"), "Dramma")
+        XCTAssertEqual(query(request, "Filters"), "IsResumable")
+        XCTAssertEqual(query(request, "Is4K"), "true")
+        let genres = try await client.genres(userId: "u1")
+        XCTAssertEqual(genres, ["Dramma", "Thriller"])
+    }
+
+    func testRemainingAgreesWithTheNumber() {
+        func left(_ minutes: Int64) -> String {
+            Format.remaining(Movie(id: "m", name: "X", runTimeTicks: (minutes + 10) * 60 * Ticks.perSecond,
+                                   userData: UserData(playbackPositionTicks: 600 * Ticks.perSecond)))
+        }
+        XCTAssertEqual(left(1), "Manca 1 min")
+        XCTAssertEqual(left(40), "Mancano 40 min")
+        XCTAssertEqual(left(60), "Manca 1 h")
+        XCTAssertEqual(left(65), "Manca 1 h 5 min")
+        XCTAssertEqual(left(125), "Mancano 2 h 5 min")
+    }
+
+    func testTracksReadLikeWords() {
+        let tracks = [
+            MediaStream(index: 1, type: "Audio", codec: "eac3", language: "ita", displayTitle: "Italiano - EAC3 5.1", channels: 6),
+            MediaStream(index: 2, type: "Audio", codec: "ac3", language: "eng", displayTitle: "English - AC3 - Stereo", channels: 2),
+            MediaStream(index: 3, type: "Audio", codec: "aac", language: "eng", displayTitle: "Commento del regista", channels: 2),
+            MediaStream(index: 4, type: "Audio", codec: "aac"),
+        ]
+        XCTAssertEqual(MediaStream.names(tracks), ["Italiano 5.1", "English - AC3 - Stereo", "Commento del regista", "AAC"])
+        let source = MediaSource(id: "s", container: "mkv", mediaStreams: [MediaStream(index: 0, type: "Video", codec: "hevc", width: 3840, videoRangeType: "HDR10")])
+        XCTAssertEqual(source.picture, "4K, HDR")
+    }
+
     func testReportProgressBody() async throws {
         let transport = MockTransport { _ in (204, Data()) }
         let client = JellyfinClient(session: testSession, identity: testIdentity, transport: transport)

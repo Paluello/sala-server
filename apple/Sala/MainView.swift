@@ -19,7 +19,7 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
         switch self {
         case .home: "house"
         case .all: "film.stack"
-        case .discover: "plus.magnifyingglass"
+        case .discover: "plus"
         case .requests: "arrow.down.circle"
         case .settings: "gearshape"
         }
@@ -42,7 +42,7 @@ struct MainView: View {
                 }
                 .task {
                     if Demo.isOn, Demo.route == "movie", homePath.isEmpty, let client = model.client,
-                       let movie = try? await client.movie(userId: "demo", id: Demo.value(after: "-SalaDemoMovie") ?? "f01") {
+                       !AppModel.hasHall, let movie = try? await client.movie(userId: "demo", id: Demo.value(after: "-SalaDemoMovie") ?? "f01") {
                         homePath.append(movie)
                     }
                 }
@@ -59,13 +59,24 @@ struct MainView: View {
             Tab(SidebarItem.settings.title, systemImage: SidebarItem.settings.icon, value: .settings) {
                 NavigationStack { SettingsView() }
             }
-            // "Aggiungi" is a search for films you do not have: it sits apart at the end of the bar,
-            // as search does in Disney+ and Prime Video, so every tab fits with the iPad upright.
-            Tab(SidebarItem.discover.title, systemImage: "magnifyingglass", value: .discover, role: .search) {
+            // "Aggiungi" is for films you do not have: it sits apart at the end of the bar with a plus.
+            // The magnifying glass is only in Film, where you look among your own.
+            Tab(SidebarItem.discover.title, systemImage: SidebarItem.discover.icon, value: .discover, role: .search) {
                 NavigationStack { DiscoverView() }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        // An open sidebar would cover a side of the hall.
+        .defaultAdaptableTabBarPlacement(.tabBar)
+        .fullScreenCover(item: $model.playing) { request in
+            if let client = model.client { PlayerScreen(request: request, client: client) }
+        }
+        .task { await model.countRequests() }
+        .task { await Downloads.shared.sync(model) }
+        .task {
+            guard Demo.plays, let film = try? await model.client?.movie(userId: "demo", id: "f01") else { return }
+            model.present(try? await model.playback(of: film, fromStart: false), animated: false)
+        }
     }
 }
 

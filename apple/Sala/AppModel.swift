@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SalaKit
+import SwiftUI
 import UIKit
 
 @MainActor
@@ -22,10 +23,33 @@ final class AppModel {
     /// Bumped after playback stops, so lists reload their "continua a guardare" state.
     var libraryVersion = 0
     var tab: SidebarItem = Demo.isOn ? (SidebarItem(rawValue: Demo.route) ?? .home) : .home
+    /// A title looked for in vain in the library, to look for among the new films.
+    var titleToAdd: String?
     /// Bumped after a new request, so "In arrivo" reloads at once.
     var requestsVersion = 0
     /// Films on their way, for the badge on "In arrivo".
     var activeRequests = 0
+
+    // MARK: - The hall
+
+    /// The light of the film on show: buttons, bars and choices take this colour.
+    var light = Theme.warm
+    /// The film being watched, over everything else.
+    var playing: PlaybackRequest?
+    /// Where the hall's camera was when the film was closed, so the page behind takes over from there.
+    @ObservationIgnored var leftFrom: Hall.Place = .full
+    /// "Guarda con la sala intorno": films start with walls and seats around, on iPad.
+    var aroundHall: Bool { didSet { UserDefaults.standard.set(aroundHall, forKey: "aroundHall") } }
+    /// "La sala si muove con te": the view follows the iPad when it tilts.
+    var hallFollows: Bool { didSet { UserDefaults.standard.set(hallFollows, forKey: "hallFollows") } }
+    /// Bumped by "Rivedi il sipario" in Impostazioni.
+    var curtainAgain = 0
+    /// Films already asked to Sala-server, by TMDB number.
+    var requested: Set<Int> = []
+
+    /// Only iPad (and Mac) has the 3D hall; it stays the same one for the whole life of the app.
+    @ObservationIgnored private(set) lazy var homeHall: Hall? = Self.hasHall ? Hall(curtainClosed: true) : nil
+    static var hasHall: Bool { UIDevice.current.userInterfaceIdiom == .pad && HallEngine.shared != nil }
 
     static var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
@@ -41,6 +65,8 @@ final class AppModel {
             defaults.set(deviceId, forKey: "deviceId")
         }
         quality = StreamQuality(rawValue: defaults.string(forKey: "quality") ?? "") ?? .original
+        aroundHall = defaults.bool(forKey: "aroundHall")
+        hallFollows = defaults.object(forKey: "hallFollows") as? Bool ?? true
         identity = ClientIdentity(deviceName: UIDevice.current.model, deviceId: deviceId, appVersion: Self.appVersion)
         if Demo.isOn {
             if Demo.route != "login" {
@@ -58,11 +84,11 @@ final class AppModel {
     func login(address: String, username: String, password: String) async throws {
         let client: JellyfinClient
         do {
-            (client, _) = try await JellyfinClient.connect(input: address, identity: identity, transport: URLSessionTransport())
+            (client, _) = try await JellyfinClient.connect(input: address, identity: identity, transport: RetryingTransport(URLSessionTransport()))
         } catch SalaError.serverUnreachable {
             // The first request on a LAN address makes iOS ask for "Rete locale" and fails meanwhile: try again once.
             try await Task.sleep(for: .seconds(2))
-            (client, _) = try await JellyfinClient.connect(input: address, identity: identity, transport: URLSessionTransport())
+            (client, _) = try await JellyfinClient.connect(input: address, identity: identity, transport: RetryingTransport(URLSessionTransport()))
         }
         let session = try await client.authenticate(username: username, password: password)
         try? store.save(session)
@@ -86,7 +112,7 @@ final class AppModel {
 
     func connectServer(address: String) async throws {
         guard let session else { return }
-        let server = try await SalaServerClient.connect(input: address, jellyfinToken: session.accessToken, transport: URLSessionTransport())
+        let server = try await SalaServerClient.connect(input: address, jellyfinToken: session.accessToken, transport: RetryingTransport(URLSessionTransport()))
         try? serverStore.save(server)
         useServer(server)
     }
@@ -99,12 +125,12 @@ final class AppModel {
 
     private func useServer(_ server: SalaServerSession) {
         salaServer = server
-        serverClient = SalaServerClient(session: server, transport: URLSessionTransport())
+        serverClient = SalaServerClient(session: server, transport: RetryingTransport(URLSessionTransport()))
     }
 
     private func use(_ session: JellyfinSession) {
         self.session = session
-        self.client = JellyfinClient(session: session, identity: identity, transport: URLSessionTransport())
+        self.client = JellyfinClient(session: session, identity: identity, transport: RetryingTransport(URLSessionTransport()))
     }
 
     var isDemo: Bool { Demo.isOn }
@@ -117,9 +143,74 @@ final class AppModel {
         session.flatMap { JellyfinURLs.backdrop(session: $0, movie: movie, maxWidth: width) }
     }
 
+    /// The wide picture of a film, or its poster when it has none.
+    func picture(of movie: Movie) async -> UIImage? {
+        if Demo.isOn { return Demo.picture(movie.title, wide: true) }
+        if let kept = Downloads.shared.picture(movie.id, wide: true) { return kept }
+        if let url = backdropURL(movie), let image = await ImageStore.shared.image(for: url) { return image }
+        guard let url = posterURL(movie, width: 800) else { return nil }
+        return await ImageStore.shared.image(for: url)
+    }
+
+    func poster(of movie: Movie) async -> UIImage? {
+        if Demo.isOn { return Demo.picture(movie.title, wide: false) }
+        if let kept = Downloads.shared.picture(movie.id, wide: false) { return kept }
+        guard let url = posterURL(movie) else { return nil }
+        return await ImageStore.shared.image(for: url)
+    }
+
+    /// The number on "In arrivo", before that tab is ever opened.
+    func countRequests() async {
+        guard let list = try? await serverClient?.requests() else { return }
+        noteRequests(list)
+    }
+
+    func noteRequests(_ list: [DownloadRequest]) {
+        activeRequests = list.filter(\.isAlive).count
+        requested = Set(list.filter(\.isAlive).map(\.tmdbId))
+    }
+
+    // MARK: - Watching
+
+    struct NoFile: LocalizedError { var errorDescription: String? { "Questo film non ha un file da riprodurre." } }
+
+    /// Everything the player needs. Lists carry no files, so the whole film is asked for when it is missing.
+    func playback(of movie: Movie, fromStart: Bool) async throws -> PlaybackRequest {
+        guard let client, let session else { throw CancellationError() }
+        if let saved = Downloads.shared.film(movie.id), saved.finished {
+            let now = saved.movieNow
+            return PlaybackRequest(movie: now, source: saved.source, session: session, deviceId: identity.deviceId,
+                                   startSeconds: now.canResume && !fromStart ? now.resumeSeconds : 0, quality: .original,
+                                   folder: Downloads.shared.folder(movie.id), fileName: saved.fileName)
+        }
+        let full = movie.mediaSources?.isEmpty == false ? movie : try await client.movie(userId: session.userId, id: movie.id)
+        guard let source = full.mediaSources?.first else { throw NoFile() }
+        return PlaybackRequest(movie: full, source: source, session: session, deviceId: identity.deviceId,
+                               startSeconds: full.canResume && !fromStart ? full.resumeSeconds : 0, quality: quality)
+    }
+
+    /// Opens the player. Coming from the hall there is no slide-up: the camera has already walked to the screen.
+    func present(_ request: PlaybackRequest?, animated: Bool) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = !animated
+        withTransaction(transaction) { playing = request }
+    }
+
+    func playerClosed() {
+        // Give Jellyfin a moment to save the position before reading it back.
+        Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            await Downloads.shared.sync(self)
+            libraryVersion += 1
+        }
+    }
+
     func message(for error: Error) -> String {
         if case .serverUnreachable? = error as? SalaError {
-            return "Non riesco a raggiungere il server. Controlla che l'iPad sia sul Wi-Fi di casa e che Sala sia attiva in Impostazioni › Privacy e sicurezza › Rete locale."
+            if session?.baseURL.isTailscale == true {
+                return "Non riesco a raggiungere il server. Controlla che Tailscale sia attivo su questo dispositivo e sul NAS."
+            }
+            return "Non riesco a raggiungere il server. Controlla di essere sul Wi-Fi di casa e che Sala sia attiva in Impostazioni › Privacy e sicurezza › Rete locale."
         }
         return (error as? SalaError)?.message ?? error.localizedDescription
     }

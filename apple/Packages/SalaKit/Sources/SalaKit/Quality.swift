@@ -34,6 +34,8 @@ public enum StreamQuality: String, Sendable, CaseIterable, Codable {
         }
     }
 
+    static let audioBitrate = 384_000
+
     var maxWidth: Int { self == .low ? 1280 : 1920 }
 }
 

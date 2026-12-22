@@ -4,12 +4,14 @@ import SwiftUI
 /// The "Aggiungi" tab: find a film that is not in Jellyfin yet and ask Sala-server for it.
 struct DiscoverView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var width
     @State private var query = Demo.isOn ? (Demo.value(after: "-SalaDemoSearch") ?? "") : ""
     @State private var results: [CatalogMovie] = []
+    @State private var trending: [CatalogMovie] = []
     @State private var searching = false
     @State private var error: String?
 
-    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 22, alignment: .top)]
+    private var term: String { query.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
         Group {
@@ -17,44 +19,75 @@ struct DiscoverView: View {
                 ServerConnectView()
             } else {
                 ScrollView {
-                    if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                        ContentUnavailableView {
-                            Label("Cerca un film nuovo", systemImage: "sparkle.magnifyingglass")
-                        } description: {
-                            Text("Scrivi un titolo: Sala-server cerca chi lo condivide e lo sistema nella tua libreria. Quelli che hai già sono segnati.")
+                    Text("Film che non hai ancora. Scegline uno e Sala-server lo cerca e lo mette nella tua libreria.")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: 620, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, PosterGrid.margin(width))
+                        .padding(.bottom, 14)
+                    if term.isEmpty {
+                        if trending.isEmpty {
+                            ContentUnavailableView {
+                                Label("Che film vuoi aggiungere?", systemImage: "plus")
+                            } description: {
+                                Text("Scrivi il titolo nel campo di ricerca.")
+                            }
+                            .padding(.top, 120)
+                        } else {
+                            grid("Di tendenza questa settimana", trending)
                         }
-                        .padding(.top, 120)
                     } else if let error {
                         ErrorBox(message: error) { Task { await search() } }.padding(.top, 120)
                     } else if !searching, results.isEmpty {
-                        ContentUnavailableView.search(text: query).padding(.top, 120)
+                        ContentUnavailableView("Nessun film con questo titolo", systemImage: "magnifyingglass",
+                                               description: Text("Prova con una parola sola, o con il titolo originale."))
+                            .padding(.top, 120)
                     } else {
-                        LazyVGrid(columns: columns, spacing: 28) {
-                            ForEach(results) { movie in
-                                NavigationLink(value: movie) { CatalogCell(movie: movie) }.buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, Theme.margin)
-                        .padding(.vertical, 16)
+                        let new = results.filter { $0.inLibrary != true }, owned = results.filter { $0.inLibrary == true }
+                        if !new.isEmpty { grid("Da aggiungere", new) }
+                        if !owned.isEmpty { grid("Li hai già", owned) }
                     }
                 }
                 .overlay { if searching && results.isEmpty { ProgressView() } }
-                .searchable(text: $query, prompt: "Titolo del film")
+                .searchable(text: $query, prompt: "Titolo di un film nuovo")
                 .task(id: query) {
                     try? await Task.sleep(for: .milliseconds(400))
                     guard !Task.isCancelled else { return }
                     await search()
                 }
+                .task(id: model.requestsVersion) {
+                    await model.countRequests()
+                    // An older Sala-server has no list of the week: the page just invites to type.
+                    if trending.isEmpty { trending = (try? await model.serverClient?.trending()) ?? [] }
+                }
+                .onChange(of: model.titleToAdd, initial: true) { _, title in
+                    guard let title else { return }
+                    query = title
+                    model.titleToAdd = nil
+                }
                 .navigationDestination(for: CatalogMovie.self) { CatalogDetailView(movie: $0) }
             }
         }
         .background(Theme.background)
-        .navigationTitle("Aggiungi")
+        .navigationTitle("Aggiungi film nuovi")
+    }
+
+    private func grid(_ title: String, _ movies: [CatalogMovie]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: PosterGrid.columns(width), spacing: PosterGrid.gap(width)) {
+                ForEach(movies) { movie in
+                    NavigationLink(value: movie) { CatalogCell(movie: movie, coming: model.requested.contains(movie.tmdbId)) }.buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, PosterGrid.margin(width))
+        .padding(.top, 8)
+        .padding(.bottom, 30)
     }
 
     private func search() async {
-        let term = query.trimmingCharacters(in: .whitespaces)
-        guard let client = model.serverClient, term.count >= 2 else { results = []; return }
+        guard let client = model.serverClient, term.count >= 2 else { results = []; error = nil; return }
         searching = true
         defer { searching = false }
         do {
@@ -68,27 +101,45 @@ struct DiscoverView: View {
 }
 
 struct CatalogCell: View {
+    @Environment(\.horizontalSizeClass) private var width
     let movie: CatalogMovie
+    let coming: Bool
+
+    private var mark: (text: String, icon: String)? {
+        if movie.inLibrary == true { return ("Ce l'hai", "checkmark") }
+        if coming { return ("In arrivo", "arrow.down") }
+        return nil
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            RemotePoster(url: movie.posterUrl, title: movie.title)
-                .overlay(alignment: .topLeading) {
-                    if movie.inLibrary == true {
-                        Label("Ce l'hai già", systemImage: "checkmark.circle.fill")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(.black.opacity(0.75), in: .capsule)
-                            .padding(8)
+        RemotePoster(url: movie.posterUrl, title: movie.title)
+            .overlay(alignment: .topLeading) {
+                if let mark {
+                    HStack(spacing: 5) {
+                        Image(systemName: mark.icon).font(.footnote.weight(.bold))
+                        if width == .regular { Text(mark.text).font(.footnote.weight(.semibold)) }
                     }
+                    .padding(.horizontal, width == .regular ? 10 : 7)
+                    .frame(height: 28)
+                    .background(.black.opacity(0.78), in: .capsule)
+                    .padding(width == .regular ? 8 : 5)
                 }
-                .opacity(movie.inLibrary == true ? 0.6 : 1)
-            Text(movie.title).font(.subheadline).lineLimit(1)
-            if let year = movie.year {
-                Text(String(year)).font(.caption).foregroundStyle(Theme.secondaryText)
             }
-        }
+            // The plus tells these posters from the ones of your own films.
+            .overlay(alignment: .bottomTrailing) {
+                if mark == nil {
+                    Image(systemName: "plus")
+                        .font(.system(size: width == .regular ? 17 : 14, weight: .bold))
+                        .foregroundStyle(.black)
+                        .frame(width: width == .regular ? 36 : 28, height: width == .regular ? 36 : 28)
+                        .background(.white, in: .circle)
+                        .padding(width == .regular ? 8 : 6)
+                }
+            }
+            .contentShape(.rect)
+            .accessibilityElement()
+            .accessibilityLabel([movie.title, movie.year.map(String.init), mark?.text].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -97,29 +148,14 @@ struct RemotePoster: View {
     let url: URL?
     let title: String
 
-    var body: some View {
-        Rectangle()
-            .fill(Theme.panel)
-            .aspectRatio(2.0 / 3.0, contentMode: .fit)
-            .overlay {
-                if Demo.isOn {
-                    DemoArt(title: title)
-                } else {
-                    AsyncImage(url: url) { phase in
-                        if let image = phase.image { image.resizable().scaledToFill() } else {
-                            Text(title).font(.caption).multilineTextAlignment(.center)
-                                .foregroundStyle(Theme.secondaryText).padding(8)
-                        }
-                    }
-                }
-            }
-            .clipShape(.rect(cornerRadius: 8))
-    }
+    var body: some View { PosterImage(url: url, title: title) }
 }
 
+/// A film that is not in the library: the same page as the others, with the button that asks for it.
 struct CatalogDetailView: View {
     @Environment(AppModel.self) private var model
     let movie: CatalogMovie
+    @State private var projection = Projection(seat: .film)
     @State private var detail: CatalogMovieDetail?
     @State private var asked: DownloadRequest?
     @State private var working = false
@@ -127,40 +163,31 @@ struct CatalogDetailView: View {
     @State private var confirmReplace = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Rectangle().fill(Theme.panel)
-                    .frame(height: 480)
-                    .overlay {
-                        if Demo.isOn { DemoArt(title: movie.title, showsTitle: false) } else {
-                            AsyncImage(url: movie.backdropUrl ?? movie.posterUrl) { phase in
-                                if let image = phase.image { image.resizable().scaledToFill() }
-                            }
-                        }
-                    }
-                    .clipped()
-                    .overlay {
-                        LinearGradient(stops: [.init(color: .black.opacity(0.5), location: 0), .init(color: .clear, location: 0.25),
-                                               .init(color: .clear, location: 0.4), .init(color: .black, location: 1)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-                    .overlay(alignment: .bottomLeading) { header }
-
-                if let overview = detail?.overview ?? movie.overview, !overview.isEmpty {
-                    Text(overview)
-                        .font(.title3)
-                        .lineSpacing(3)
-                        .frame(maxWidth: 680, alignment: .leading)
-                        .padding(.horizontal, Theme.margin)
-                        .padding(.vertical, 8)
-                }
+        FilmPage(id: "tmdb-\(movie.tmdbId)", picture: picture, projection: projection) {
+            Text(movie.title)
+                .font(.title(58))
+                .lineLimit(3)
+                .minimumScaleFactor(0.6)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            FlowRow(spacing: 18) {
+                if let year = detail?.year ?? movie.year { Text(String(year)) }
+                if let minutes = detail?.runtimeMinutes, minutes > 0 { Text(Format.duration(Double(minutes * 60))) }
+                if let genres = detail?.genres, !genres.isEmpty { Text(genres.prefix(2).joined(separator: ", ")) }
             }
-            .padding(.bottom, 40)
+            .foregroundStyle(.secondary)
+            action
+            if let error { Problem(text: error) }
+            if let overview = detail?.overview ?? movie.overview, !overview.isEmpty {
+                Text(overview).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+            }
+            if let original = movie.originalTitle, !original.isEmpty, original != movie.title {
+                Text("Titolo originale: \(original)").font(.callout).foregroundStyle(.secondary)
+            }
+        } more: {
+            EmptyView()
         }
-        .background(Theme.background)
-        .ignoresSafeArea(edges: .top)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .task { await load() }
+        .task { detail = try? await model.serverClient?.movie(tmdbId: movie.tmdbId) }
         .confirmationDialog("Cercare una copia migliore?", isPresented: $confirmReplace, titleVisibility: .visible) {
             Button("Cerca una copia migliore") { Task { await ask(replace: true) } }
         } message: {
@@ -170,55 +197,26 @@ struct CatalogDetailView: View {
 
     private var inLibrary: Bool { detail.map { $0.inLibrary != nil } ?? (movie.inLibrary == true) }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(movie.title).font(.system(size: 46, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
-            Text(facts).foregroundStyle(Theme.secondaryText)
-            if let asked {
-                Label("Chiesto a Sala-server: \(asked.stateText.lowercased()). Lo segui in In arrivo.", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(Theme.accent)
-            } else if inLibrary {
-                HStack(spacing: 12) {
-                    Label("Ce l'hai già", systemImage: "checkmark.circle.fill")
-                        .font(.headline)
-                        .padding(.horizontal, 18).padding(.vertical, 12)
-                        .background(.white.opacity(0.12), in: .capsule)
-                    Button("Cerca una copia migliore") { confirmReplace = true }
-                        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.white)
-                        .disabled(working)
-                }
-            } else {
-                Button { Task { await ask(replace: false) } } label: {
-                    HStack {
-                        if working { ProgressView().tint(.black) } else { Image(systemName: "arrow.down.circle.fill") }
-                        Text("Aggiungi alla libreria")
-                    }
-                    .font(.headline).padding(.horizontal, 22).padding(.vertical, 12).fixedSize()
-                }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).foregroundStyle(.black)
-                .disabled(working)
+    @ViewBuilder private var action: some View {
+        if asked != nil || model.requested.contains(movie.tmdbId) {
+            if asked != nil { Text("Chiesto a Sala-server.").foregroundStyle(.tint) }
+            Button { model.tab = .requests } label: { Label("Vedi in arrivo", systemImage: "arrow.down.circle") }.buttonStyle(.main)
+        } else if inLibrary {
+            Label("Ce l'hai già", systemImage: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)
+            Button("Cerca una copia migliore") { confirmReplace = true }.buttonStyle(.alt).disabled(working)
+        } else {
+            Button { Task { await ask(replace: false) } } label: {
+                if working { ProgressView().tint(.black) } else { Label("Aggiungi alla libreria", systemImage: "plus") }
             }
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            }
+            .buttonStyle(.main)
+            .disabled(working)
         }
-        .frame(maxWidth: 720, alignment: .leading)
-        .padding(.horizontal, Theme.margin)
-        .padding(.bottom, 24)
     }
 
-    private var facts: String {
-        var parts: [String] = []
-        if let year = detail?.year ?? movie.year { parts.append(String(year)) }
-        if let minutes = detail?.runtimeMinutes, minutes > 0 { parts.append(Format.duration(Double(minutes * 60))) }
-        if let genres = detail?.genres, !genres.isEmpty { parts.append(genres.prefix(3).joined(separator: ", ")) }
-        if let original = movie.originalTitle, !original.isEmpty, original != movie.title { parts.append(original) }
-        return parts.joined(separator: " · ")
-    }
-
-    private func load() async {
-        guard let client = model.serverClient else { return }
-        detail = try? await client.movie(tmdbId: movie.tmdbId)
+    private func picture() async -> UIImage? {
+        if Demo.isOn { return Demo.picture(movie.title, wide: true) }
+        guard let url = movie.backdropUrl ?? movie.posterUrl else { return nil }
+        return await ImageStore.shared.image(for: url)
     }
 
     private func ask(replace: Bool) async {
@@ -243,37 +241,27 @@ struct ServerConnectView: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            Image(systemName: "server.rack").font(.system(size: 40)).foregroundStyle(Theme.accent)
-            Text("Collega Sala-server").font(.largeTitle.weight(.bold))
-            Text("Sala-server è il programma sul tuo NAS che trova i film, li scarica da chi li condivide e li sistema in Jellyfin. Si usa lo stesso account di Jellyfin, senza nuove password.")
-                .foregroundStyle(Theme.secondaryText)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Indirizzo di Sala-server").font(.subheadline.weight(.medium)).foregroundStyle(Theme.secondaryText)
-                TextField("Indirizzo", text: $address, prompt: Text("http://192.168.1.10:8585"))
+        Form {
+            Section {
+                TextField("Indirizzo", text: $address, prompt: Text(verbatim: "http://192.168.1.10:8585"))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
-                    .padding(14)
-                    .background(Theme.panel, in: .rect(cornerRadius: 12))
+                    .submitLabel(.go)
                     .onSubmit(connect)
-            }
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout)
-            }
-            Button(action: connect) {
-                HStack {
-                    if working { ProgressView().tint(.black) }
-                    Text(working ? "Mi collego…" : "Collega").fontWeight(.semibold)
+            } header: {
+                Text("Indirizzo di Sala-server")
+            } footer: {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                    Text("Sala-server è il programma sul tuo NAS che trova i film, li scarica da chi li condivide e li sistema in Jellyfin. Si usa lo stesso account di Jellyfin, senza nuove password.")
                 }
-                .frame(maxWidth: .infinity).padding(.vertical, 14)
             }
-            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).foregroundStyle(.black)
-            .disabled(working || address.isEmpty)
+            Section {
+                FormButton(title: working ? "Mi collego…" : "Collega", working: working, action: connect)
+                    .disabled(working || address.isEmpty)
+            }
         }
-        .frame(maxWidth: 460)
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { if address.isEmpty { address = model.suggestedServerAddress } }
     }
 

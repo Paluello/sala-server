@@ -77,8 +77,11 @@ final class Riprese: XCTestCase {
     }
 
     func testPannelli() {
+        // The simulator only turns while an app is in front.
+        _ = launch("-SalaDemoRoute", "player")
+        wait(6)
         XCUIDevice.shared.orientation = .landscapeLeft
-        wait(1)
+        wait(4)
         for panel in ["audio", "subtitles", "quality", "speed"] {
             _ = launch("-SalaDemoRoute", "player", "-SalaDemoPanel", panel)
             wait(8)
@@ -90,6 +93,15 @@ final class Riprese: XCTestCase {
         _ = launch("-SalaDemoRoute", "player", "-SalaDemoItem", "s01-2-5", "-SalaDemoPanel", "episodes")
         wait(8)
         shot("player-episodi")
+    }
+
+    func testRittoEpisodi() {
+        _ = launch("-SalaDemoRoute", "player", "-SalaDemoItem", "s01-2-5", "-SalaDemoNext", "YES")
+        wait(10)
+        shot("ritto-episodio-successivo")
+        _ = launch("-SalaDemoRoute", "player", "-SalaDemoItem", "s01-2-5", "-SalaDemoPanel", "episodes")
+        wait(10)
+        shot("ritto-player-episodi")
     }
 
     func testRitto() {

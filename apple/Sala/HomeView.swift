@@ -39,9 +39,10 @@ final class HomeShelf {
         guard let client = model.client, let session = model.session else { return }
         do {
             async let r = client.resumeItems(userId: session.userId)
-            async let n = client.nextUp(userId: session.userId, limit: 12)
             async let l = client.latestMovies(userId: session.userId)
-            let (started, upNext, added) = try await (r, n, l)
+            let (started, added) = try await (r, l)
+            // Without the series' next episodes Home still works: they are a bonus.
+            let upNext = (try? await client.nextUp(userId: session.userId, limit: 12)) ?? []
             resume = Self.continuing(started: started, upNext: upNext)
             latest = added
             error = nil

@@ -18,6 +18,7 @@ struct PlaybackRequest: Identifiable {
     var isLocal: Bool { folder != nil }
 
     func url(quality: StreamQuality, audioStreamIndex: Int?, playSessionId: String) -> URL {
+        if let file = Demo.file { return file }
         if let folder { return folder.appending(path: fileName) }
         if quality.isConverted {
             return JellyfinURLs.converted(session: session, deviceId: deviceId, itemId: movie.id, mediaSourceId: source.id,

@@ -167,7 +167,7 @@ final class VLCController {
     }
 
     func start() {
-        if Demo.isOn { return startDemo() }
+        if Demo.isOn, Demo.file == nil { return startDemo() }
         player.play()
         addSubtitleFiles()
         reporter.start(seconds: time)

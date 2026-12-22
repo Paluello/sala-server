@@ -30,7 +30,12 @@ final class Downloads {
 
     private init() {
         onCellular = UserDefaults.standard.bool(forKey: "downloadOnCellular")
-        root = URL.applicationSupportDirectory.appending(path: "Films", directoryHint: .isDirectory)
+        #if os(macOS)
+        let place = "Sala/Films"   // on a Mac that folder belongs to every app
+        #else
+        let place = "Films"
+        #endif
+        root = URL.applicationSupportDirectory.appending(path: place, directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         // These films can always be downloaded again: they must not fill the iCloud backup.
         var values = URLResourceValues()
@@ -326,14 +331,16 @@ struct DownloadsView: View {
                         .contextMenu { Button("Elimina", systemImage: "trash", role: .destructive) { downloads.remove(film.id) } }
                     }
                 } footer: {
-                    Text("Occupano \(Downloads.NoRoom.text(downloads.usedBytes)). Scorri un film verso sinistra per eliminarlo.")
+                    Text("Occupano \(Downloads.NoRoom.text(downloads.usedBytes)). \(Self.howToDelete)")
                 }
             }
+            #if os(iOS)
             Section {
                 Toggle("Scarica anche con i dati mobili", isOn: $downloads.onCellular)
             } footer: {
                 Text("Un film può pesare molti gigabyte. Vale per i prossimi download.")
             }
+            #endif
         }
         .overlay {
             if downloads.films.isEmpty {
@@ -343,6 +350,12 @@ struct DownloadsView: View {
         }
         .navigationTitle("Film scaricati")
     }
+
+    #if os(macOS)
+    private static let howToDelete = "Fai clic destro su un film per eliminarlo."
+    #else
+    private static let howToDelete = "Scorri un film verso sinistra per eliminarlo."
+    #endif
 
     private func state(_ film: SavedFilm) -> String {
         if let problem = Downloads.shared.problems[film.id] { return problem }

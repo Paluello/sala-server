@@ -1,0 +1,111 @@
+name: App Mac
+
+# Compila Sala per Mac (target SalaMac di apple/project.yml), la apre in modalità demo e ne fa le schermate.
+# La release si pubblica a mano, con il campo "version": non è mai "latest", così AltStore continua a leggere quella iPhone/iPad.
+
+on:
+  push:
+    branches: ['claude/project-thread-hx1ed7']
+    paths: ['apple/**', '.github/workflows/mac.yml', '!apple/docs/**']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Pubblica la release con questo tag (es. mac-v0.6.1). Vuoto: solo la prova."
+        required: false
+        default: ""
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode 26 and generate the project
+        working-directory: apple
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then echo "No Xcode 26 on this runner"; exit 1; fi
+          sudo xcode-select -s "$XCODE"
+          brew install xcodegen && xcodegen generate
+      # Stessa cache delle schermate iPad: VLCKit pesa quasi 800 MB.
+      - uses: actions/cache@v4
+        with:
+          path: apple/pacchetti
+          key: vlckit-3.6.0
+      - name: Build
+        working-directory: apple
+        run: |
+          set -o pipefail
+          build() {
+            xcodebuild -project Sala.xcodeproj -scheme SalaMac -configuration "$1" -destination "generic/platform=macOS" \
+              -derivedDataPath build -clonedSourcePackagesDirPath pacchetti -skipPackagePluginValidation "${@:2}" build > "build-$1.log" 2>&1 \
+              || { grep -E "error:" "build-$1.log" | sort -u | head -100; tail -5 "build-$1.log"; exit 1; }
+          }
+          build Debug ONLY_ACTIVE_ARCH=YES ARCHS=arm64
+          if [ -n "${{ inputs.version }}" ]; then build Release; fi
+      - name: Screenshots in demo mode
+        working-directory: apple
+        run: |
+          mkdir -p docs/screens/mac
+          APP=build/Build/Products/Debug/Sala.app
+          codesign -dv "$APP" 2>&1 | head -5
+          shot() {
+            name=$1; shift
+            "$APP/Contents/MacOS/Sala" -SalaDemo -ApplePersistenceIgnoreState YES "$@" > "$name.log" 2>&1 &
+            pid=$!
+            sleep 9
+            osascript -e 'tell application "System Events" to set frontmost of (first process whose unix id is '$pid') to true' || true
+            sleep 1
+            screencapture -x "docs/screens/mac/$name.png" || true
+            if kill -0 $pid 2>/dev/null; then kill $pid; else echo "::error::Sala si è chiusa da sola: $name"; tail -30 "$name.log"; fi
+            wait $pid 2>/dev/null || true
+          }
+          shot scarto -SalaDemoRoute home
+          shot home -SalaDemoRoute home
+          shot parete -SalaDemoWall left
+          shot scheda -SalaDemoRoute movie
+          shot player -SalaDemoRoute player
+          shot in-sala -SalaDemoRoute player -SalaDemoAround
+          shot film -SalaDemoRoute all
+          shot aggiungi -SalaDemoRoute discover
+          shot in-arrivo -SalaDemoRoute requests
+          shot impostazioni -SalaDemoRoute settings
+          shot accesso -SalaDemoRoute login
+          rm -f docs/screens/mac/scarto.png
+          ls ~/Library/Logs/DiagnosticReports 2>/dev/null | head
+      - name: Package
+        if: inputs.version != ''
+        working-directory: apple
+        run: |
+          APP=build/Build/Products/Release/Sala.app
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+          lipo -archs "$APP/Contents/MacOS/Sala"
+          ditto -c -k --keepParent "$APP" Sala-Mac.zip
+          ls -lh Sala-Mac.zip
+      - name: Publish release
+        if: inputs.version != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Sala per Mac ${{ inputs.version }}
+          make_latest: false
+          body_path: apple/release-notes/${{ inputs.version }}.md
+          files: apple/Sala-Mac.zip
+      - name: Commit screenshots
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add apple/docs/screens/mac 2>/dev/null || exit 0
+          git commit -m "Schermate Sala per Mac (modalità demo)" || exit 0
+          git pull --no-rebase --no-edit
+          git push

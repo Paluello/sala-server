@@ -1,5 +1,7 @@
 import SalaKit
+#if canImport(UIKit)
 import UIKit
+#endif
 
 struct PlaybackRequest: Identifiable {
     let id = UUID()

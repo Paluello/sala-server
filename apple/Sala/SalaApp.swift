@@ -1,27 +1,49 @@
 import AVFoundation
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 @main
 struct SalaApp: App {
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(SalaDelegate.self) private var delegate
+    #else
     @UIApplicationDelegateAdaptor(SalaDelegate.self) private var delegate
+    #endif
     @State private var model = AppModel()
 
     init() {
         // Posters and backdrops come back often: keep them on disk.
         URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 512 << 20)
+        #if os(iOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        #endif
     }
 
     var body: some Scene {
+        #if os(macOS)
+        Window("Sala", id: "sala") {
+            RootView()
+                .environment(model)
+                .preferredColorScheme(.dark)
+                .formStyle(.grouped)
+                .frame(minWidth: 960, minHeight: 620)
+        }
+        .defaultSize(width: 1360, height: 850)
+        .windowStyle(.hiddenTitleBar)
+        .commands { MacCommands(model: model) }
+        #else
         WindowGroup {
             RootView()
                 .environment(model)
                 .preferredColorScheme(.dark)
         }
+        #endif
     }
 }
 
+#if os(iOS)
 /// The iPhone is held upright, except while a film plays: then the picture turns to fill it.
 final class SalaDelegate: NSObject, UIApplicationDelegate {
     @MainActor static var watching = false
@@ -50,6 +72,7 @@ final class SalaDelegate: NSObject, UIApplicationDelegate {
         }
     }
 }
+#endif
 
 struct RootView: View {
     @Environment(AppModel.self) private var model

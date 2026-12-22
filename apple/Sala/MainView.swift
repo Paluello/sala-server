@@ -26,6 +26,7 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
     }
 }
 
+#if os(iOS)
 /// Tabs at the top on iPad (they turn into a sidebar on request), like the Apple TV and Music apps.
 /// Settings are a tab of their own, never a button on Home.
 struct MainView: View {
@@ -79,6 +80,7 @@ struct MainView: View {
         }
     }
 }
+#endif
 
 extension View {
     func movieDestination() -> some View {

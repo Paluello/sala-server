@@ -1,6 +1,8 @@
 import SalaKit
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 /// A poster with a fixed 2:3 shape, so the grid never jumps while images load.
 struct PosterImage: View {

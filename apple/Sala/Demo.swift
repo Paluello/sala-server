@@ -1,7 +1,9 @@
 import Foundation
 import SalaKit
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 /// Demo mode for screenshots: `-SalaDemo` opens the app with an invented library and no server.
 /// `-SalaDemoRoute home|all|movie|settings|login` picks the screen, `-SalaDemoWall left|right` a wall of the hall.

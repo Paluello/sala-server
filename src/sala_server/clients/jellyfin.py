@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import httpx
 
@@ -38,35 +37,11 @@ class LibraryMovie:
     imdb_id: str | None
     path: str | None
     width: int | None = None
+    has_image: bool = False
 
 
 def loose(text: str) -> str:
     return "".join(c for c in (text or "").casefold() if c.isalnum())
-
-
-@dataclass
-class LibraryIndex:
-    """Every film in Jellyfin, by TMDB id, IMDb id and loose title, to mark search results "ce l'hai già"."""
-
-    tmdb: set[str] = field(default_factory=set)
-    imdb: set[str] = field(default_factory=set)
-    titles: dict[str, list[int | None]] = field(default_factory=dict)
-
-    def add(self, movie: LibraryMovie) -> None:
-        if movie.tmdb_id:
-            self.tmdb.add(str(movie.tmdb_id))
-        if movie.imdb_id:
-            self.imdb.add(movie.imdb_id)
-        self.titles.setdefault(loose(movie.name), []).append(movie.year)
-
-    def has(self, tmdb_id: int, titles: list[str], year: int | None, imdb_id: str | None = None) -> bool:
-        if str(tmdb_id) in self.tmdb or (imdb_id and imdb_id in self.imdb):
-            return True
-        for title in titles:
-            for found in self.titles.get(loose(title), []):
-                if year is None or found is None or abs(found - year) <= 1:
-                    return True
-        return False
 
 
 AUTH = f'MediaBrowser Client="Sala-server", Device="Sala-server", DeviceId="sala-server", Version="{__version__}"'
@@ -77,8 +52,6 @@ class JellyfinClient:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.http = http or httpx.AsyncClient(timeout=15)
-        self._index: LibraryIndex | None = None
-        self._index_at = 0.0
 
     def _headers(self, token: str | None = None) -> dict[str, str]:
         return {"Authorization": AUTH + (f', Token="{token}"' if token else "")}
@@ -144,40 +117,6 @@ class JellyfinClient:
             if response.status_code >= 400:
                 raise JellyfinError(f"Library refresh failed: HTTP {response.status_code}")
 
-    INDEX_SECONDS = 300
-
-    async def library_index(self) -> LibraryIndex:
-        """All the films, read in one call and kept five minutes (a request clears it, see forget_index)."""
-        if self._index is not None and time.monotonic() - self._index_at < self.INDEX_SECONDS:
-            return self._index
-        index = LibraryIndex()
-        if self.api_key:
-            response = await self._request(
-                "GET",
-                "/Items",
-                token=self.api_key,
-                params={"IncludeItemTypes": "Movie", "Recursive": "true", "Fields": "ProviderIds"},
-            )
-            if response.status_code >= 400:
-                raise JellyfinError(f"Library read failed: HTTP {response.status_code}")
-            for item in response.json().get("Items", []):
-                ids = {k.lower(): v for k, v in (item.get("ProviderIds") or {}).items()}
-                index.add(
-                    LibraryMovie(
-                        id=item["Id"],
-                        name=item.get("Name", ""),
-                        year=item.get("ProductionYear"),
-                        tmdb_id=ids.get("tmdb"),
-                        imdb_id=ids.get("imdb"),
-                        path=None,
-                    )
-                )
-        self._index, self._index_at = index, time.monotonic()
-        return index
-
-    def forget_index(self) -> None:
-        self._index = None
-
     async def search_movies(self, term: str, limit: int = 30) -> list[LibraryMovie]:
         if not self.api_key or not term.strip():
             return []
@@ -215,6 +154,56 @@ class JellyfinClient:
                 )
             )
         return movies
+
+    async def library_movies(self) -> list[LibraryMovie]:
+        """Every film in Jellyfin, light fields only: used for "I miei film" and the "ce l'hai" marks."""
+        if not self.api_key:
+            raise JellyfinError("No Jellyfin API key")
+        response = await self._request(
+            "GET",
+            "/Items",
+            token=self.api_key,
+            params={
+                "IncludeItemTypes": "Movie",
+                "Recursive": "true",
+                "SortBy": "SortName",
+                "Fields": "ProviderIds,Path",
+                "EnableImageTypes": "Primary",
+                "ImageTypeLimit": "1",
+                "EnableUserData": "false",
+            },
+            timeout=60,
+        )
+        self._check(response)
+        movies = []
+        for item in response.json().get("Items", []):
+            ids = {k.lower(): v for k, v in (item.get("ProviderIds") or {}).items()}
+            width = item.get("Width")
+            movies.append(
+                LibraryMovie(
+                    id=item["Id"],
+                    name=item.get("Name", ""),
+                    year=item.get("ProductionYear"),
+                    tmdb_id=ids.get("tmdb"),
+                    imdb_id=ids.get("imdb"),
+                    path=item.get("Path"),
+                    width=int(width) if width else None,
+                    has_image=bool((item.get("ImageTags") or {}).get("Primary")),
+                )
+            )
+        return movies
+
+    async def poster(self, item_id: str) -> tuple[bytes, str] | None:
+        """A film's poster from Jellyfin, small, so the web page can show it without reaching Jellyfin itself."""
+        response = await self._request(
+            "GET",
+            f"/Items/{item_id}/Images/Primary",
+            token=self.api_key,
+            params={"fillHeight": "450", "quality": "85"},
+        )
+        if response.status_code != 200:
+            return None
+        return response.content, response.headers.get("content-type", "image/jpeg")
 
     async def find_movie(
         self, tmdb_id: int, imdb_id: str | None, titles: list[str], year: int | None

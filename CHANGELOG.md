@@ -1,5 +1,17 @@
 # Novità di Sala-server
 
+## 1.2.0 (20 dicembre 2026)
+
+Novità
+- "I miei film" mostra anche i film che hai già in Jellyfin, con le locandine e una ricerca tra i tuoi film.
+- Nei risultati di ricerca e tra i film di tendenza, quelli che hai già hanno il segno "Ce l'hai".
+- Nuovi `GET /api/v1/library` (i film in Jellyfin) e `GET /api/v1/library/{id}/poster` (la locandina passa da Sala-server, così si vede anche da fuori casa), per le app.
+
+Questa versione sostituisce l'elenco della 1.1.1 con una sola lettura della libreria, usata da ricerca, tendenze, scheda del film e "I miei film".
+
+Sistemato
+- Il controllo "ce l'ho già" cercava in Jellyfin solo per titolo: un film che Jellyfin chiama con un altro nome (per esempio in inglese) non veniva riconosciuto. Ora Sala legge tutta la libreria e confronta prima gli ID di TMDB e IMDb.
+
 ## 1.1.1 (20 dicembre 2026)
 
 Novità

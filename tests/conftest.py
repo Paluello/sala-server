@@ -10,7 +10,7 @@ import pytest
 from asgi_lifespan import LifespanManager
 
 from sala_server.app import create_app
-from sala_server.clients.jellyfin import InvalidCredentials, JellyfinUser, LibraryIndex, LibraryMovie
+from sala_server.clients.jellyfin import InvalidCredentials, JellyfinUser, LibraryMovie
 from sala_server.clients.tmdb import CatalogNotConfigured, NotFound
 from sala_server.clients.torznab import SourceConfig, SourceError
 from sala_server.config import Settings
@@ -46,6 +46,7 @@ class FakeJellyfin:
         self.up = True
         self.refresh_calls = 0
         self.refresh_fails = False
+        self.library_calls = 0
 
     async def refresh_movies(self) -> None:
         self.refresh_calls += 1
@@ -66,11 +67,14 @@ class FakeJellyfin:
             return self.accounts[("mattia", "segreto")]
         raise InvalidCredentials()
 
-    async def library_index(self):
-        index = LibraryIndex()
-        for movie in self.library:
-            index.add(movie)
-        return index
+    async def library_movies(self) -> list[LibraryMovie]:
+        self.library_calls += 1
+        if not self.up:
+            raise RuntimeError("down")
+        return list(self.library)
+
+    async def poster(self, item_id: str):
+        return (b"jpeg", "image/jpeg") if any(m.id == item_id for m in self.library) else None
 
     async def find_movie(self, tmdb_id, imdb_id, titles, year):
         return next((m for m in self.library if m.tmdb_id == str(tmdb_id)), None)

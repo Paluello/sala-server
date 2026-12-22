@@ -10,6 +10,7 @@ from sala_server.clients.jellyfin import JellyfinClient
 from sala_server.clients.tmdb import TmdbClient
 from sala_server.clients.torznab import TorznabClient
 from sala_server.config import Settings
+from sala_server.library import LibraryCache
 from sala_server.models import Setting
 from sala_server.vpn import VpnGuard
 
@@ -24,6 +25,11 @@ class Services:
     tmdb: TmdbClient
     torznab: TorznabClient
     vpn: VpnGuard | None = None
+    library: LibraryCache | None = None
+
+    def __post_init__(self) -> None:
+        if self.library is None:
+            self.library = LibraryCache(self.jellyfin.library_movies)
 
     async def tmdb_key(self, session: AsyncSession) -> str:
         """The key saved from the settings page, else SALA_TMDB_API_KEY."""

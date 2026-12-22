@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Query
 from sqlalchemy import select
 
-from sala_server.clients.jellyfin import JellyfinError, LibraryIndex, LibraryMovie
+from sala_server.clients.jellyfin import JellyfinError, LibraryMovie
 from sala_server.clients.tmdb import CatalogNotConfigured, CatalogUnavailable, NotFound
 from sala_server.deps import ServicesDep, SessionDep, UserDep, api_error
+from sala_server.library import LibrarySnapshot
 from sala_server.models import Source
 from sala_server.preferences import load_preferences
 from sala_server.routes.settings import source_config
 from sala_server.scoring import ScoredCopy, language_name, rank_copies
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 
 async def _key(services: ServicesDep, session: SessionDep) -> str:
@@ -31,6 +34,43 @@ def _catalog_error(error: Exception):
     if isinstance(error, CatalogNotConfigured):
         return api_error(409, "catalog_not_configured", "TMDB non accetta la chiave salvata")
     return api_error(502, "catalog_unavailable", "TMDB non risponde, riprova tra poco")
+
+
+async def snapshot(services: ServicesDep) -> LibrarySnapshot | None:
+    """The films already in Jellyfin, or None when Jellyfin cannot be asked (no key, down)."""
+    try:
+        return await services.library.get()
+    except Exception:
+        log.warning("Could not read the Jellyfin film library", exc_info=True)
+        return None
+
+
+async def find_in_library(services: ServicesDep, movie: dict[str, Any]) -> LibraryMovie | None:
+    """Whole-library lookup by id first (catches films Jellyfin names in another language), then Jellyfin search."""
+    titles = [movie["title"], movie["originalTitle"]]
+    library = await snapshot(services)
+    if library:
+        found = library.find(movie["tmdbId"], movie.get("imdbId"), titles, movie["year"])
+        if found:
+            return found
+    try:
+        return await services.jellyfin.find_movie(movie["tmdbId"], movie.get("imdbId"), titles, movie["year"])
+    except JellyfinError:
+        return None
+
+
+async def mark_owned(services: ServicesDep, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    library = await snapshot(services)
+    if library is None:  # Jellyfin down: the search still works, without the marks.
+        return [{**m, "inLibrary": False} for m in results]
+    return [
+        {
+            **m,
+            "inLibrary": library.find(m["tmdbId"], None, [m.get("title"), m.get("originalTitle")], m.get("year"))
+            is not None,
+        }
+        for m in results
+    ]
 
 
 def library_json(movie: LibraryMovie | None) -> dict[str, Any] | None:
@@ -59,13 +99,7 @@ async def search(
         results = await services.tmdb.search(key, q, prefs.catalog_language)
     except (CatalogNotConfigured, CatalogUnavailable) as error:
         raise _catalog_error(error) from error
-    try:
-        index = await services.jellyfin.library_index()
-    except Exception:  # Jellyfin down: the search still works, without the marks.
-        index = LibraryIndex()
-    for item in results:
-        item["inLibrary"] = index.has(item["tmdbId"], [item["title"], item["originalTitle"]], item["year"])
-    return {"results": results}
+    return {"results": await mark_owned(services, results)}
 
 
 @router.get("/catalog/trending")
@@ -76,19 +110,13 @@ async def trending(services: ServicesDep, session: SessionDep, _user: UserDep) -
         results = await services.tmdb.trending(key, prefs.catalog_language)
     except (CatalogNotConfigured, CatalogUnavailable) as error:
         raise _catalog_error(error) from error
-    return {"results": results}
+    return {"results": await mark_owned(services, results)}
 
 
 @router.get("/movies/{tmdb_id}")
 async def movie_page(tmdb_id: int, services: ServicesDep, session: SessionDep, _user: UserDep) -> dict:
     movie, _prefs = await _movie(services, session, tmdb_id)
-    try:
-        found = await services.jellyfin.find_movie(
-            tmdb_id, movie.get("imdbId"), [movie["title"], movie["originalTitle"]], movie["year"]
-        )
-    except JellyfinError:
-        found = None
-    return {**movie, "inLibrary": library_json(found)}
+    return {**movie, "inLibrary": library_json(await find_in_library(services, movie))}
 
 
 def copy_json(scored: ScoredCopy) -> dict[str, Any]:

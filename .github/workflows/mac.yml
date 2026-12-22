@@ -5,7 +5,7 @@ name: App Mac
 
 on:
   push:
-    branches: ['claude/project-thread-hx1ed7']
+    branches: [main, 'claude/project-thread-hx1ed7']
     paths: ['apple/**', '.github/workflows/mac.yml', '!apple/docs/**']
   workflow_dispatch:
     inputs:

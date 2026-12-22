@@ -100,7 +100,7 @@ struct PosterCell: View {
     let movie: Movie
 
     var body: some View {
-        PosterImage(url: model.posterURL(movie), title: movie.title, local: Downloads.shared.picture(movie.id, wide: false))
+        PosterImage(url: model.posterURL(movie), title: movie.shelfTitle, local: Downloads.shared.picture(movie.id, wide: false))
             .overlay(alignment: .bottom) {
                 if movie.canResume { ProgressBar(value: movie.progress).padding(7) }
             }

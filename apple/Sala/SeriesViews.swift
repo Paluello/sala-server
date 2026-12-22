@@ -328,7 +328,7 @@ struct EpisodeRow: View {
             .aspectRatio(16 / 9, contentMode: .fit)
             .frame(width: width == .regular ? 150 : 128)
             .overlay {
-                if Demo.isOn { DemoArt(title: episode.title) } else { RemoteImage(url: model.stillURL(episode)) { Color.clear } }
+                if Demo.isOn, let art = Demo.picture(episode.seriesName ?? "", wide: true) { Image(uiImage: art).resizable().scaledToFill() } else { RemoteImage(url: model.stillURL(episode)) { Color.clear } }
             }
             .overlay(alignment: .bottom) {
                 if episode.canResume { ProgressBar(value: episode.progress).padding(6) }

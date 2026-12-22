@@ -162,7 +162,7 @@ final class AppModel {
 
     /// The wide picture of a film, or its poster when it has none.
     func picture(of movie: Movie) async -> UIImage? {
-        if Demo.isOn { return Demo.picture(movie.title, wide: true) }
+        if Demo.isOn { return Demo.picture(movie.shelfTitle, wide: true) }
         if let kept = Downloads.shared.picture(movie.id, wide: true) { return kept }
         if let url = backdropURL(movie), let image = await ImageStore.shared.image(for: url) { return image }
         guard let url = posterURL(movie, width: 800) else { return nil }
@@ -170,7 +170,7 @@ final class AppModel {
     }
 
     func poster(of movie: Movie) async -> UIImage? {
-        if Demo.isOn { return Demo.picture(movie.title, wide: false) }
+        if Demo.isOn { return Demo.picture(movie.shelfTitle, wide: false) }
         if let kept = Downloads.shared.picture(movie.id, wide: false) { return kept }
         guard let url = posterURL(movie) else { return nil }
         return await ImageStore.shared.image(for: url)

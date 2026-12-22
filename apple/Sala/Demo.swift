@@ -345,8 +345,13 @@ struct DemoArt: View {
 }
 
 extension Demo {
+    /// The invented series borrow the pictures of invented films that look the part.
+    static let seriesArt = ["il-porto-di-vetro": "luci-sul-porto", "linea-notturna": "ultimo-treno-per-nord",
+                            "casa-albera": "il-giardino-d-inverno", "fari-del-nord": "fari-nella-nebbia"]
+
     static func picture(_ title: String, wide: Bool) -> UIImage? {
-        let slug = title.lowercased().split { !$0.isASCII || !$0.isLetter }.joined(separator: "-")
+        var slug = title.lowercased().split { !$0.isASCII || !$0.isLetter }.joined(separator: "-")
+        slug = seriesArt[slug] ?? slug
         return UIImage(named: "demo-\(slug)-\(wide ? "wide" : "poster").jpg")
     }
 }

@@ -1,5 +1,12 @@
 # Novità di Sala-server
 
+## 1.4.1
+
+Sistemato
+- Durante una ricerca nelle fonti il server teneva occupato il suo database: se la ricerca durava più di 5 secondi, le altre richieste potevano fallire con "database is locked". Lo stesso succedeva chiedendo una serie intera.
+- Se il server si spegneva durante una ricerca, la richiesta restava ferma su "Cerco chi lo condivide". Ora la ricerca riparte.
+- L'ultimo accesso di una persona si salva al massimo ogni 5 minuti, non a ogni richiesta.
+
 ## 1.4.0
 
 Novità

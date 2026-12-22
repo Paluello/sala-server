@@ -146,10 +146,11 @@ async def _create_seasons(
                 Episode(episode=e["episode"], title=e.get("title") or "", air_date=e.get("airDate")) for e in wanted
             ],
         )
-        session.add(request)
         created.append(request)
     if not created and not existing:
         raise api_error(409, "already_in_library", "Hai già tutti gli episodi usciti")
+    # Only now: added in the loop, the first season would hold the database while TMDB answers for the others.
+    session.add_all(created)
     await session.commit()
     if created:
         worker.poke()

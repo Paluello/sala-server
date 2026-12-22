@@ -201,6 +201,7 @@ jobs:
           phone iphone-aggiungi -SalaDemoRoute discover
           phone iphone-in-arrivo -SalaDemoRoute requests
           phone iphone-impostazioni -SalaDemoRoute settings
+          phone iphone-accesso -SalaDemoRoute login
           rm -f docs/screens/scarto.png docs/screens/scheda-nuovo.png
           xcrun simctl spawn "$IPAD" log show --last 15m --style compact --predicate 'eventMessage CONTAINS "Sala:"' | tail -20
           ls -l docs/screens

@@ -319,7 +319,7 @@ struct DownloadsView: View {
                             PosterImage(url: nil, title: film.movie.title, local: downloads.picture(film.id, wide: false)).frame(width: 46)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(film.movie.title)
-                                Text(state(film)).font(.sala(.footnote)).foregroundStyle(Theme.secondaryText)
+                                Text(state(film)).font(.footnote).foregroundStyle(.secondary)
                             }
                         }
                         .swipeActions { Button("Elimina", role: .destructive) { downloads.remove(film.id) } }
@@ -341,8 +341,6 @@ struct DownloadsView: View {
                                        description: Text("Apri un film e tocca Scarica: lo guardi anche senza rete."))
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.background)
         .navigationTitle("Film scaricati")
     }
 

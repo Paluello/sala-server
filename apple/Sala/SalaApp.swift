@@ -10,7 +10,6 @@ struct SalaApp: App {
     init() {
         // Posters and backdrops come back often: keep them on disk.
         URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 512 << 20)
-        Theme.styleBars()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
     }
 
@@ -19,9 +18,6 @@ struct SalaApp: App {
             RootView()
                 .environment(model)
                 .preferredColorScheme(.dark)
-                .tint(model.light)
-                .font(.sala(.body))
-                .foregroundStyle(Theme.ink)
         }
     }
 }

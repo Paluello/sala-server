@@ -348,6 +348,7 @@ enum PlayerPanel: String, Identifiable {
 struct PlayerScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
+    @Environment(\.verticalSizeClass) private var height
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let request: PlaybackRequest
     @State private var controller: VLCController
@@ -416,8 +417,7 @@ struct PlayerScreen: View {
         }
         .statusBarHidden(!showControls)
         .persistentSystemOverlays(showControls ? .automatic : .hidden)
-        .tint(model.light)
-        .font(.sala(.body))
+        .tint(.white)
         .onAppear {
             SalaDelegate.turnPhone(watching: true)
             openHall()
@@ -478,11 +478,11 @@ struct PlayerScreen: View {
                         Image(systemName: "xmark")
                             .font(.title3.weight(.semibold))
                             .frame(width: 44, height: 44)
-                            .background(.white.opacity(0.15), in: .circle)
                             .contentShape(.circle)
+                            .glassEffect(.regular.interactive(), in: .circle)
                     }
                     .accessibilityLabel("Chiudi")
-                    Text(request.movie.title).font(.title(30)).lineLimit(1)
+                    Text(request.movie.title).font(.headline).lineLimit(1)
                     Spacer()
                     if hall != nil {
                         Button { setAround(!around) } label: {
@@ -526,7 +526,7 @@ struct PlayerScreen: View {
                         Spacer()
                         Text("-" + Format.clock(max(0, controller.length - (scrubbing ?? controller.time))))
                     }
-                    .font(.sala(.footnote).monospacedDigit())
+                    .font(.footnote.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.8))
                 }
                 bottomBar.padding(.top, 6)
@@ -534,7 +534,7 @@ struct PlayerScreen: View {
             .padding(.horizontal, 28)
             .padding(.vertical, 16)
         }
-        .foregroundStyle(Theme.ink)
+        .foregroundStyle(.white)
         .buttonStyle(.plain)
     }
 
@@ -557,7 +557,7 @@ struct PlayerScreen: View {
                 Button { controller.setFill(!controller.fillScreen); scheduleHide() } label: {
                     Label(controller.fillScreen ? "Mostra tutto" : "Riempi",
                           systemImage: controller.fillScreen ? "rectangle.arrowtriangle.2.inward" : "rectangle.arrowtriangle.2.outward")
-                        .font(.sala(.callout, .medium))
+                        .font(.callout.weight(.medium))
                         .padding(.horizontal, 12)
                         .frame(height: 44)
                         .contentShape(.rect)
@@ -569,7 +569,7 @@ struct PlayerScreen: View {
     private func barButton(_ target: PlayerPanel, _ title: String, _ icon: String) -> some View {
         Button { open(target) } label: {
             Label(title, systemImage: icon)
-                .font(.sala(.callout, .medium))
+                .font(.callout.weight(.medium))
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 12)
@@ -587,11 +587,11 @@ struct PlayerScreen: View {
             Spacer()
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text(which.title).font(.title(27))
+                    Text(which.title).font(.title3.bold())
                     Spacer()
                     Button { withAnimation(.easeOut(duration: 0.2)) { panel = nil }; scheduleHide() } label: {
                         Image(systemName: "xmark").font(.headline).frame(width: 36, height: 36)
-                            .background(.white.opacity(0.12), in: .circle).contentShape(.circle)
+                            .background(Color(.tertiarySystemFill), in: .circle).contentShape(.circle)
                     }
                     .accessibilityLabel("Chiudi il pannello")
                 }
@@ -610,12 +610,12 @@ struct PlayerScreen: View {
             }
             .padding(20)
             .frame(maxWidth: 360)
-            .frame(maxHeight: 560)
-            .background(Theme.panel.opacity(0.96), in: .rect(cornerRadius: 22))
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.08)))
+            .frame(maxHeight: height == .compact ? 320 : 560)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(.regularMaterial, in: .rect(cornerRadius: 26))
             .padding(.trailing, 24)
         }
-        .foregroundStyle(Theme.ink)
+        .foregroundStyle(.white)
         .buttonStyle(.plain)
     }
 
@@ -646,35 +646,21 @@ struct PlayerScreen: View {
             note("I sottotitoli in immagini (Blu-ray) si vedono solo con la qualità Originale.")
         }
         section("Grandezza")
-        HStack(spacing: 8) {
-            ForEach(SubtitleSize.allCases, id: \.self) { size in
-                Button { controller.setSubtitleSize(size) } label: {
-                    Text(size.label)
-                        .font(.sala(.callout, .medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 40)
-                        .background(size == controller.subtitleSize ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.1)), in: .rect(cornerRadius: 10))
-                        .foregroundStyle(size == controller.subtitleSize ? Theme.onLight : Theme.ink)
-                        .contentShape(.rect)
-                }
-            }
+        Picker("Grandezza", selection: Binding(get: { controller.subtitleSize }, set: { controller.setSubtitleSize($0) })) {
+            ForEach(SubtitleSize.allCases, id: \.self) { Text($0.label).tag($0) }
         }
+        .pickerStyle(.segmented)
         section("Sincronia")
-        HStack(spacing: 8) {
-            stepButton("minus") { controller.shiftSubtitles(by: -0.5) }
-                .accessibilityLabel("Anticipa di mezzo secondo")
-            Text(Self.delayText(controller.subtitleDelay))
-                .font(.sala(.callout).monospacedDigit())
-                .frame(maxWidth: .infinity)
-            stepButton("plus") { controller.shiftSubtitles(by: 0.5) }
-                .accessibilityLabel("Ritarda di mezzo secondo")
-            if controller.subtitleDelay != 0 {
-                Button("Azzera") { controller.shiftSubtitles(by: 0) }
-                    .font(.sala(.callout))
-                    .padding(.leading, 6)
-            }
+        Stepper {
+            Text(Self.delayText(controller.subtitleDelay)).monospacedDigit()
+        } onIncrement: {
+            controller.shiftSubtitles(by: 0.5)
+        } onDecrement: {
+            controller.shiftSubtitles(by: -0.5)
+        }
+        .padding(.horizontal, 10)
+        if controller.subtitleDelay != 0 {
+            Button("Azzera") { controller.shiftSubtitles(by: 0) }.foregroundStyle(.tint).padding(.horizontal, 10).frame(minHeight: 36)
         }
         note("Se i sottotitoli arrivano prima delle voci premi +, se arrivano dopo premi −.")
     }
@@ -704,8 +690,8 @@ struct PlayerScreen: View {
                     .opacity(selected ? 1 : 0)
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.sala(.body, selected ? .semibold : .regular))
-                    if let detail { Text(detail).font(.sala(.footnote)).foregroundStyle(Theme.secondaryText) }
+                    Text(title).font(.body.weight(selected ? .semibold : .regular))
+                    if let detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 0)
             }
@@ -717,26 +703,18 @@ struct PlayerScreen: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func stepButton(_ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).font(.headline).frame(width: 52, height: 40)
-                .background(.white.opacity(0.1), in: .rect(cornerRadius: 10))
-                .contentShape(.rect)
-        }
-    }
-
     private func section(_ title: String) -> some View {
         Text(title)
-            .font(.sala(.subheadline, .medium))
-            .foregroundStyle(Theme.secondaryText)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.secondary)
             .padding(.top, 18)
             .padding(.bottom, 6)
     }
 
     private func note(_ text: String) -> some View {
         Text(text)
-            .font(.sala(.footnote))
-            .foregroundStyle(Theme.secondaryText)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
             .padding(.horizontal, 10)
             .padding(.top, 8)
             .fixedSize(horizontal: false, vertical: true)

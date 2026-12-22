@@ -7,7 +7,7 @@
 - Scarica i film su iPad e iPhone e guardali senza rete: il file originale o una versione più leggera, con lo spazio che occupa scritto prima. Il punto a cui sei arrivato torna su Jellyfin quando c'è rete. Li gestisci in Impostazioni.
 - Senza rete la Home mostra i film scaricati.
 - Riprendi il film direttamente dalla Home, senza passare dalla scheda.
-- I pulsanti e le barre prendono il colore del film che hai davanti. Caratteri nuovi per titoli e testi.
+- Impostazioni, accesso, pulsanti e testi usano lo stile di Apple: righe corte che si aprono, caratteri e controlli di sistema.
 - Film: scegli tra Da finire, 4K e i generi che hai in libreria.
 - Cercare un film nuovo ora è ben diverso dal cercare tra i tuoi: la pagina Aggiungi si apre con il + (la lente resta solo in Film), le sue locandine hanno un +, e quelli che hai già stanno a parte. Prima di scrivere vedi i film di tendenza della settimana.
 - Se cerchi in Film un titolo che non hai, un pulsante lo cerca tra i film nuovi.

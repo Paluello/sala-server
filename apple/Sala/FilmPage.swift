@@ -78,7 +78,7 @@ struct FilmFacts: View {
             if let genres = movie.genres, !genres.isEmpty { Text(genres.prefix(2).joined(separator: ", ")) }
             if !centered, let rating = movie.officialRating { Badge(text: rating) }
         }
-        .foregroundStyle(Theme.secondaryText)
+        .foregroundStyle(.secondary)
     }
 }
 
@@ -89,7 +89,7 @@ struct Remaining: View {
         if movie.canResume {
             HStack(spacing: 12) {
                 ProgressBar(value: movie.progress).frame(width: 150)
-                Text(Format.remaining(movie)).font(.sala(.callout))
+                Text(Format.remaining(movie)).font(.callout)
             }
         }
     }

@@ -121,19 +121,19 @@ struct RequestCard: View {
                         }
                     }
                 }
-                .clipShape(.rect(cornerRadius: 7))
+                .clipShape(.rect(cornerRadius: 10))
                 .frame(width: wide ? 190 : 124)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                Text(request.title).font(.title(wide ? 32 : 27)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                Text(request.title).font(.title3.weight(.semibold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 if request.state == "downloading" {
                     Text(request.progress, format: .percent.precision(.fractionLength(0)))
-                        .font(.title(wide ? 60 : 48))
+                        .font(.largeTitle.bold().monospacedDigit())
                         .contentTransition(.numericText())
                 } else {
-                    Text(headline).font(.sala(.body, .semibold))
+                    Text(headline).font(.body.weight(.semibold))
                 }
-                if let detail { Text(detail).font(.sala(.callout)).foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true) }
+                if let detail { Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 buttons.padding(.top, 8)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -154,10 +154,9 @@ struct RequestCard: View {
         }
         if request.isAlive {
             Button("Annulla") { confirmCancel = true }
-                .buttonStyle(.plain)
-                .font(.sala(.callout, .medium))
-                .foregroundStyle(Theme.secondaryText)
-                .frame(minHeight: 44)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .tint(Color.secondary)
         }
     }
 
@@ -195,7 +194,7 @@ struct PickCopyView: View {
         List {
             if let request {
                 if let message = request.message, !message.isEmpty {
-                    Text(message).foregroundStyle(Theme.secondaryText)
+                    Text(message).foregroundStyle(.secondary)
                 }
                 if request.state == "needs_pick" {
                     Section("Copie trovate") {
@@ -210,8 +209,6 @@ struct PickCopyView: View {
             }
             if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.background)
         .navigationTitle(request.map { "Scegli la copia di \($0.title)" } ?? "Scegli la copia")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
@@ -243,18 +240,18 @@ struct CopyRow: View {
             HStack {
                 Text([copy.resolution, copy.codec, copy.hdr == true ? "HDR" : nil, copy.audioName.map { "Audio \($0)" }]
                     .compactMap { $0 }.joined(separator: ", "))
-                    .font(.sala(.headline))
+                    .font(.headline)
                 Spacer()
                 if let size = copy.sizeBytes {
-                    Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)).foregroundStyle(Theme.secondaryText)
+                    Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)).foregroundStyle(.secondary)
                 }
             }
-            Text(copy.title).font(.caption.monospaced()).foregroundStyle(Theme.secondaryText).lineLimit(1)
+            Text(copy.title).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
             if let reasons = copy.reasons, !reasons.isEmpty {
-                Label(reasons.joined(separator: ", "), systemImage: "checkmark").font(.sala(.footnote)).foregroundStyle(.tint)
+                Label(reasons.joined(separator: ", "), systemImage: "checkmark").font(.footnote).foregroundStyle(.tint)
             }
             if let problems = copy.problems, !problems.isEmpty {
-                Label(problems.joined(separator: ", "), systemImage: "exclamationmark.triangle").font(.sala(.footnote)).foregroundStyle(.orange)
+                Label(problems.joined(separator: ", "), systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
             }
         }
         .padding(.vertical, 4)

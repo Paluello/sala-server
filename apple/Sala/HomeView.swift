@@ -126,8 +126,8 @@ struct HallHome: View {
             case .film:
                 FilmPanel { MovieInfo(movie: details?.id == film.id ? details! : film, projection: projection) }
                 Button { go(.home) } label: {
-                    Image(systemName: "chevron.left").font(.title3.weight(.semibold)).frame(width: 46, height: 46)
-                        .background(.black.opacity(0.6), in: .circle).contentShape(.circle)
+                    Image(systemName: "chevron.left").font(.title3.weight(.semibold)).frame(width: 44, height: 44)
+                        .contentShape(.circle).glassEffect(.regular.interactive(), in: .circle)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Torna alla sala")
@@ -193,7 +193,7 @@ struct HallHome: View {
                 Text(title)
                 if !leading { Image(systemName: icon) }
             }
-            .font(.sala(.body, .semibold))
+            .font(.body.weight(.semibold))
             .frame(minHeight: 50)
             .contentShape(.rect)
         }
@@ -202,7 +202,7 @@ struct HallHome: View {
 
     private var wallTexts: some View {
         VStack(spacing: 10) {
-            Text("Tocca una locandina: va sullo schermo.").foregroundStyle(Theme.secondaryText)
+            Text("Tocca una locandina: va sullo schermo.").foregroundStyle(.secondary)
             Button { go(.home) } label: {
                 HStack(spacing: 8) {
                     if place == .right { Image(systemName: "chevron.left") }
@@ -390,10 +390,10 @@ struct FlatHome: View {
             ForEach(shelf.featured) { movie in
                 let on = movie.id == film.id
                 Button { withAnimation { shown = movie.id } } label: {
-                    Capsule()
-                        .fill(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.35)))
-                        .frame(width: on ? 20 : 7, height: 7)
-                        .frame(width: 30, height: 36)
+                    Circle()
+                        .fill(.white.opacity(on ? 1 : 0.3))
+                        .frame(width: 8, height: 8)
+                        .frame(width: 18, height: 36)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -441,7 +441,7 @@ struct PosterRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.title(26)).padding(.horizontal, 16).accessibilityAddTraits(.isHeader)
+            Text(title).font(.title2.bold()).padding(.horizontal, 16).accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(movies) { movie in

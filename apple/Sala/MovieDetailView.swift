@@ -94,7 +94,7 @@ struct Problem: View {
 
     var body: some View {
         Label(text, systemImage: "exclamationmark.triangle.fill")
-            .font(.sala(.callout))
+            .font(.callout)
             .foregroundStyle(.orange)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -105,7 +105,7 @@ struct Badge: View {
 
     var body: some View {
         Text(text)
-            .font(.sala(.footnote, .medium))
+            .font(.footnote.weight(.medium))
             .padding(.horizontal, 7)
             .padding(.vertical, 1)
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(lineWidth: 1.5))
@@ -121,12 +121,12 @@ struct FileInfo: View {
             row("Audio", source.audio.isEmpty ? "Nessuno" : MediaStream.names(source.audio).joined(separator: "\n"))
             row("Sottotitoli", source.subtitles.isEmpty ? "Nessuno" : MediaStream.names(source.subtitles).joined(separator: ", "))
         }
-        .font(.sala(.callout))
+        .font(.callout)
     }
 
     private func row(_ title: String, _ value: String) -> some View {
         GridRow {
-            Text(title).foregroundStyle(Theme.secondaryText)
+            Text(title).foregroundStyle(.secondary)
             Text(value).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
         }
     }

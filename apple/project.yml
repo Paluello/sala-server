@@ -36,10 +36,6 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIAppFonts:
           - BigShouldersDisplay-ExtraBold.ttf
-          - InstrumentSans-Regular.ttf
-          - InstrumentSans-Medium.ttf
-          - InstrumentSans-SemiBold.ttf
-          - InstrumentSans-Bold.ttf
         NSLocalNetworkUsageDescription: Sala si collega al tuo server Jellyfin nella rete di casa.
         UIBackgroundModes:
           - audio

@@ -192,7 +192,7 @@ struct DemoArt: View {
         } else {
             LinearGradient(colors: [Color(red: 0.32, green: 0.12, blue: 0.14), Color(red: 0.09, green: 0.04, blue: 0.05)], startPoint: .top, endPoint: .bottom)
                 .overlay {
-                    Text(title).font(.title(20)).multilineTextAlignment(.center).foregroundStyle(Theme.ink).padding(10).minimumScaleFactor(0.5)
+                    Text(title).font(.headline).multilineTextAlignment(.center).foregroundStyle(.white).padding(10).minimumScaleFactor(0.5)
                 }
         }
     }

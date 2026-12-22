@@ -20,7 +20,7 @@ struct DiscoverView: View {
             } else {
                 ScrollView {
                     Text("Film che non hai ancora. Scegline uno e Sala-server lo cerca e lo mette nella tua libreria.")
-                        .foregroundStyle(Theme.secondaryText)
+                        .foregroundStyle(.secondary)
                         .frame(maxWidth: 620, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, PosterGrid.margin(width))
@@ -74,7 +74,7 @@ struct DiscoverView: View {
 
     private func grid(_ title: String, _ movies: [CatalogMovie]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(title).font(.title(26)).accessibilityAddTraits(.isHeader)
+            Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
             LazyVGrid(columns: PosterGrid.columns(width), spacing: PosterGrid.gap(width)) {
                 ForEach(movies) { movie in
                     NavigationLink(value: movie) { CatalogCell(movie: movie, coming: model.requested.contains(movie.tmdbId)) }.buttonStyle(.plain)
@@ -117,7 +117,7 @@ struct CatalogCell: View {
                 if let mark {
                     HStack(spacing: 5) {
                         Image(systemName: mark.icon).font(.footnote.weight(.bold))
-                        if width == .regular { Text(mark.text).font(.sala(.footnote, .semibold)) }
+                        if width == .regular { Text(mark.text).font(.footnote.weight(.semibold)) }
                     }
                     .padding(.horizontal, width == .regular ? 10 : 7)
                     .frame(height: 28)
@@ -130,9 +130,9 @@ struct CatalogCell: View {
                 if mark == nil {
                     Image(systemName: "plus")
                         .font(.system(size: width == .regular ? 17 : 14, weight: .bold))
-                        .foregroundStyle(Theme.onLight)
+                        .foregroundStyle(.black)
                         .frame(width: width == .regular ? 36 : 28, height: width == .regular ? 36 : 28)
-                        .background(Theme.ink, in: .circle)
+                        .background(.white, in: .circle)
                         .padding(width == .regular ? 8 : 6)
                 }
             }
@@ -175,14 +175,14 @@ struct CatalogDetailView: View {
                 if let minutes = detail?.runtimeMinutes, minutes > 0 { Text(Format.duration(Double(minutes * 60))) }
                 if let genres = detail?.genres, !genres.isEmpty { Text(genres.prefix(2).joined(separator: ", ")) }
             }
-            .foregroundStyle(Theme.secondaryText)
+            .foregroundStyle(.secondary)
             action
             if let error { Problem(text: error) }
             if let overview = detail?.overview ?? movie.overview, !overview.isEmpty {
                 Text(overview).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
             }
             if let original = movie.originalTitle, !original.isEmpty, original != movie.title {
-                Text("Titolo originale: \(original)").font(.sala(.callout)).foregroundStyle(Theme.secondaryText)
+                Text("Titolo originale: \(original)").font(.callout).foregroundStyle(.secondary)
             }
         } more: {
             EmptyView()
@@ -202,11 +202,11 @@ struct CatalogDetailView: View {
             if asked != nil { Text("Chiesto a Sala-server.").foregroundStyle(.tint) }
             Button { model.tab = .requests } label: { Label("Vedi in arrivo", systemImage: "arrow.down.circle") }.buttonStyle(.main)
         } else if inLibrary {
-            Label("Ce l'hai già", systemImage: "checkmark").font(.sala(.body, .semibold)).foregroundStyle(.tint)
+            Label("Ce l'hai già", systemImage: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)
             Button("Cerca una copia migliore") { confirmReplace = true }.buttonStyle(.alt).disabled(working)
         } else {
             Button { Task { await ask(replace: false) } } label: {
-                if working { ProgressView().tint(Theme.onLight) } else { Label("Aggiungi alla libreria", systemImage: "plus") }
+                if working { ProgressView().tint(.black) } else { Label("Aggiungi alla libreria", systemImage: "plus") }
             }
             .buttonStyle(.main)
             .disabled(working)
@@ -241,36 +241,27 @@ struct ServerConnectView: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            Text("Collega Sala-server").font(.title(52))
-            Text("Sala-server è il programma sul tuo NAS che trova i film, li scarica da chi li condivide e li sistema in Jellyfin. Si usa lo stesso account di Jellyfin, senza nuove password.")
-                .foregroundStyle(Theme.secondaryText)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Indirizzo di Sala-server").font(.sala(.subheadline, .medium)).foregroundStyle(Theme.secondaryText)
+        Form {
+            Section {
                 TextField("Indirizzo", text: $address, prompt: Text(verbatim: "http://192.168.1.10:8585"))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
-                    .padding(14)
-                    .background(Theme.panel, in: .rect(cornerRadius: 12))
+                    .submitLabel(.go)
                     .onSubmit(connect)
-            }
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.sala(.callout))
-            }
-            Button(action: connect) {
-                HStack {
-                    if working { ProgressView().tint(Theme.onLight) }
-                    Text(working ? "Mi collego…" : "Collega")
+            } header: {
+                Text("Indirizzo di Sala-server")
+            } footer: {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                    Text("Sala-server è il programma sul tuo NAS che trova i film, li scarica da chi li condivide e li sistema in Jellyfin. Si usa lo stesso account di Jellyfin, senza nuove password.")
                 }
-                .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.main)
-            .disabled(working || address.isEmpty)
+            Section {
+                FormButton(title: working ? "Mi collego…" : "Collega", working: working, action: connect)
+                    .disabled(working || address.isEmpty)
+            }
         }
-        .frame(maxWidth: 460)
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { if address.isEmpty { address = model.suggestedServerAddress } }
     }
 

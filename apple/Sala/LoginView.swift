@@ -14,80 +14,59 @@ struct LoginView: View {
     enum Field { case address, username, password }
 
     var body: some View {
-        ZStack {
-            Theme.background.ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 28) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Sala")
-                        .font(.title(76))
+        Form {
+            Section {
+                TextField("Indirizzo del server", text: $address, prompt: Text(verbatim: "http://192.168.1.10:8096"))
+                    .textContentType(.URL)
+                    .keyboardType(.URL)
+                    .focused($focus, equals: .address)
+                    .submitLabel(.next)
+                    .onSubmit { focus = .username }
+            } header: {
+                VStack(spacing: 8) {
+                    Text("Sala").font(.largeTitle.bold()).foregroundStyle(.white)
                     Text("I tuoi film, sul grande schermo. Entra con lo stesso account che usi in Jellyfin.")
-                        .foregroundStyle(Theme.secondaryText)
+                        .font(.body)
+                        .multilineTextAlignment(.center)
                 }
-
-                VStack(alignment: .leading, spacing: 16) {
-                    labeled("Indirizzo del server") {
-                        TextField("Indirizzo del server", text: $address, prompt: Text(verbatim: "http://192.168.1.10:8096"))
-                            .textContentType(.URL)
-                            .keyboardType(.URL)
-                            .focused($focus, equals: .address)
-                            .submitLabel(.next)
-                            .onSubmit { focus = .username }
-                    }
-                    labeled("Nome utente") {
-                        TextField("Nome utente", text: $username, prompt: Text("Il tuo utente Jellyfin"))
-                            .textContentType(.username)
-                            .focused($focus, equals: .username)
-                            .submitLabel(.next)
-                            .onSubmit { focus = .password }
-                    }
-                    labeled("Password") {
-                        SecureField("Password", text: $password)
-                            .textContentType(.password)
-                            .focused($focus, equals: .password)
-                            .submitLabel(.go)
-                            .onSubmit(submit)
-                    }
-                }
-
+                .textCase(nil)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 28)
+            } footer: {
+                Text("L'indirizzo di Jellyfin nella rete di casa.")
+            }
+            Section {
+                TextField("Nome utente", text: $username)
+                    .textContentType(.username)
+                    .focused($focus, equals: .username)
+                    .submitLabel(.next)
+                    .onSubmit { focus = .password }
+                SecureField("Password", text: $password)
+                    .textContentType(.password)
+                    .focused($focus, equals: .password)
+                    .submitLabel(.go)
+                    .onSubmit(submit)
+            } footer: {
                 if let error {
                     VStack(alignment: .leading, spacing: 8) {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .font(.sala(.callout))
+                        Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                         if !details.isEmpty {
-                            Text("Dettagli: \(details)")
-                                .font(.caption.monospaced())
-                                .foregroundStyle(Theme.secondaryText)
-                                .textSelection(.enabled)
+                            Text("Dettagli: \(details)").font(.caption.monospaced()).textSelection(.enabled)
                         }
                     }
                 }
-
-                Button(action: submit) {
-                    HStack {
-                        if working { ProgressView().tint(Theme.onLight) }
-                        Text(working ? "Mi collego…" : "Entra")
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.main)
-                .disabled(working || address.isEmpty || username.isEmpty)
             }
-            .frame(maxWidth: 420)
-            .padding(32)
+            Section {
+                FormButton(title: working ? "Mi collego…" : "Entra", working: working, action: submit)
+                    .disabled(working || address.isEmpty || username.isEmpty)
+            }
         }
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
+        .background(Color(.systemGroupedBackground))
         .onAppear { focus = address.isEmpty ? .address : .password }
-    }
-
-    private func labeled<Field: View>(_ title: String, @ViewBuilder field: () -> Field) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.sala(.subheadline, .medium)).foregroundStyle(Theme.secondaryText)
-            field()
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .padding(14)
-                .background(Theme.panel, in: .rect(cornerRadius: 12))
-        }
     }
 
     private func submit() {

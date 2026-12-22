@@ -112,7 +112,7 @@ struct AllMoviesView: View {
         } else if loading, !movies.isEmpty {
             ProgressView()
         } else if total > 0 {
-            Text("\(total) film").foregroundStyle(Theme.secondaryText)
+            Text("\(total) film").foregroundStyle(.secondary)
         }
     }
 

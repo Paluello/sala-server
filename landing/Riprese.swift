@@ -122,6 +122,9 @@ final class Riprese: XCTestCase {
         _ = launch("-SalaDemoRoute", "player", "-SalaDemoItem", "s01-2-5", "-SalaDemoNext", "YES")
         wait(8)
         shot("ritto-episodio-successivo")
+        _ = launch("-SalaDemoRoute", "player", "-SalaDemoItem", "s01-2-5", "-SalaDemoPanel", "episodes")
+        wait(8)
+        shot("ritto-player-episodi")
     }
 
     func testTelefono() {

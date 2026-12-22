@@ -11,8 +11,13 @@ permissions:
 
 jobs:
   riprese:
-    runs-on: macos-26
-    timeout-minutes: 60
+    # Le macchine con chip Apple possono restare in coda per ore: si prova anche su Intel.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -67,7 +72,7 @@ jobs:
             xcodebuild test-without-building -project Sala.xcodeproj -scheme Gira -destination "id=$1" -derivedDataPath build-gira \
               -clonedSourcePackagesDirPath pacchetti -only-testing:"Gira/Riprese/$2" > "$2.log" 2>&1 &
             job=$!
-            for _ in $(seq 96); do kill -0 $job 2>/dev/null || break; sleep 5; done
+            for _ in $(seq 180); do kill -0 $job 2>/dev/null || break; sleep 5; done
             kill $job 2>/dev/null && echo "$2: bloccato"
             tail -15 "$2.log"
           }
@@ -118,12 +123,13 @@ jobs:
       - name: Keep
         if: always()
         run: |
-          mkdir -p landing/riprese
-          cp /tmp/riprese/* landing/riprese/ || true
-          find landing/riprese -size +95M -delete
+          out=landing/riprese-${{ matrix.os }}
+          mkdir -p "$out"
+          cp /tmp/riprese/* "$out" || true
+          find "$out" -size +95M -delete
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          git add landing/riprese
+          git add "$out"
           git commit -m "Riprese dell'app per il sito (modalità demo)" || exit 0
           git pull --rebase
           git push

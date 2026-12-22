@@ -1,7 +1,9 @@
 import Foundation
 import SalaKit
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 /// Demo mode for screenshots: `-SalaDemo` opens the app with an invented library and no server.
 /// `-SalaDemoRoute home|all|movie|settings|login|connection|pair` picks the screen, `-SalaDemoWall left|right` a wall of the hall.
@@ -20,6 +22,8 @@ enum Demo {
 
     /// Opens the player at once, for screenshots of its controls: `-SalaDemoRoute player`.
     static var plays: Bool { route == "player" }
+    /// A real video to play in demo mode, to try VLC without a server: `-SalaDemoFile /path/film.mp4`.
+    static let file = value(after: "-SalaDemoFile").map { URL(filePath: $0) }
 
     static let session = JellyfinSession(baseURL: URL(string: "http://demo.invalid:8899")!, serverId: "demo",
                                          userId: "demo", userName: "mattia", accessToken: "demo")

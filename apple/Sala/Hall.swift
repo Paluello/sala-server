@@ -1,8 +1,12 @@
+#if os(iOS)
 import CoreMotion
+#endif
 import MetalKit
 import simd
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 /// What every 3D hall shares: the device, the compiled shaders and the shapes of the room.
 @MainActor
@@ -170,7 +174,9 @@ final class Hall: NSObject, MTKViewDelegate {
     private var aspect: Float = 1.4
     private var eye = SIMD3<Float>.zero, shift = SIMD2<Float>.zero
 
+    #if os(iOS)
     private let motion = CMMotionManager()
+    #endif
 
     init?(curtainClosed: Bool = false) {
         guard let engine = HallEngine.shared,
@@ -255,12 +261,11 @@ final class Hall: NSObject, MTKViewDelegate {
 
     func setArt(_ image: UIImage, for id: String) {
         guard let texture = engine.texture(image, width: 400, height: 600) else { return }
-        var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1, a: CGFloat = 1
-        UIColor(PictureLight(image).tint).getRed(&r, green: &g, blue: &b, alpha: &a)
+        let tint = PictureLight(image).tint.resolve(in: EnvironmentValues())
         for side in [Float(-1), 1] {
             for i in (walls[side]?.cards ?? []).indices where walls[side]?.cards[i].poster.id == id {
                 walls[side]?.cards[i].art = texture
-                walls[side]?.cards[i].tint = SIMD3(Float(r), Float(g), Float(b))
+                walls[side]?.cards[i].tint = SIMD3(tint.red, tint.green, tint.blue)
             }
         }
     }
@@ -271,10 +276,7 @@ final class Hall: NSObject, MTKViewDelegate {
 
     private func signTexture(_ text: String) -> MTLTexture? {
         let size = CGSize(width: 1184, height: 144)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = false
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+        func write() {
             let style = NSMutableParagraphStyle()
             style.alignment = .center
             let font = UIFont(name: Theme.titleFont, size: 112) ?? .systemFont(ofSize: 104, weight: .heavy)
@@ -282,6 +284,14 @@ final class Hall: NSObject, MTKViewDelegate {
             let height = line.size().height
             line.draw(in: CGRect(x: 0, y: (size.height - height) / 2, width: size.width, height: height))
         }
+        #if os(macOS)
+        let image = NSImage(size: size, flipped: true) { _ in write(); return true }
+        #else
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in write() }
+        #endif
         return engine.texture(image, width: 1184, height: 144)
     }
 
@@ -419,6 +429,7 @@ final class Hall: NSObject, MTKViewDelegate {
 
     // MARK: - Following the iPad in the hand
 
+    #if os(iOS)
     private func updateMotion() {
         let wanted = isRunning && follows && !still && motion.isDeviceMotionAvailable
         if wanted, !motion.isDeviceMotionActive {
@@ -445,6 +456,13 @@ final class Hall: NSObject, MTKViewDelegate {
         leanGoal *= max(0, 1 - dt * 0.7)   // whatever the angle, it comes back to the middle by itself
         leanGoal = simd_clamp(leanGoal, SIMD2(repeating: -1), SIMD2(repeating: 1))
     }
+
+    private var isFollowing: Bool { motion.isDeviceMotionActive }
+    #else
+    private func updateMotion() {}
+    private func readMotion(_ dt: Float) {}
+    private let isFollowing = false
+    #endif
 
     // MARK: - Drawing
 
@@ -475,7 +493,7 @@ final class Hall: NSObject, MTKViewDelegate {
         stage?.placeVideo(on: screenFrame(matrix), full: Self.framing(.full, aspect: aspect).width, theatre: Self.framing(.theatre, aspect: aspect).width)
         // Full speed while something moves, half when the room only breathes: the battery thanks.
         let moving = simd_length(speed.lowHalf) + simd_length(speed.highHalf) > 0.02 || waiting != nil || screenOn < 1 || curtain != curtainGoal
-        let rate = moving || motion.isDeviceMotionActive ? 60 : 30
+        let rate = moving || isFollowing ? 60 : 30
         if view.preferredFramesPerSecond != rate { view.preferredFramesPerSecond = rate }
 
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
@@ -574,6 +592,7 @@ final class Hall: NSObject, MTKViewDelegate {
     }
 }
 
+#if os(iOS)
 /// The hall drawn by Metal, with the film (a normal video view) laid on its screen.
 final class HallStageView: UIView {
     let metal: MTKView
@@ -676,3 +695,124 @@ struct HallView: UIViewRepresentable {
         }
     }
 }
+#else
+/// The hall drawn by Metal, with the film laid on its screen. A Mac cannot scale the video view: it changes size with the screen.
+final class HallStageView: UIView {
+    let metal: MTKView
+    weak var hall: Hall?
+    private let frameView = UIView()
+    private let video: UIView?
+    private var pressed: NSPoint?
+    private var dragged = false
+    private var before: CGFloat = 0
+    private var scrolled: CGFloat = 0
+    private var scrolling = false
+
+    init(metal: MTKView, video: UIView?) {
+        self.metal = metal
+        self.video = video
+        super.init(frame: .zero)
+        backgroundColor = .black
+        addSubview(metal)
+        if let video {
+            frameView.clipsToBounds = true
+            frameView.isUserInteractionEnabled = false
+            frameView.addSubview(video)
+            addSubview(frameView)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layout() {
+        super.layout()
+        metal.frame = bounds
+        // With the hall off, the film simply has the whole window.
+        if metal.isPaused { placeVideo(on: CGRect(x: 0, y: 0, width: 1, height: 1), full: 1, theatre: 0) }
+    }
+
+    /// Near full screen the picture opens up to the edges: films taller than 16:9 must not be cut.
+    func placeVideo(on frame: CGRect, full: Float, theatre: Float) {
+        guard let video, bounds.width > 0 else { return }
+        let share = max(0, min(1, (Float(frame.width) - theatre) / max(0.001, full - theatre)))
+        let size = bounds.size, open = CGFloat(share * share * share)
+        let screen = CGRect(x: frame.minX * size.width, y: frame.minY * size.height, width: frame.width * size.width, height: frame.height * size.height)
+        let rect = CGRect(x: screen.minX * (1 - open), y: screen.minY * (1 - open),
+                          width: screen.width + (size.width - screen.width) * open,
+                          height: screen.height + (size.height - screen.height) * open).integral
+        guard frameView.frame != rect || video.frame.size != rect.size else { return }
+        frameView.frame = rect
+        video.frame = CGRect(origin: .zero, size: rect.size)
+    }
+
+    // MARK: Mouse and trackpad
+
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        pressed = convert(event.locationInWindow, from: nil)
+        before = pressed?.x ?? 0
+        dragged = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let pressed, bounds.width > 0 else { return }
+        let x = convert(event.locationInWindow, from: nil).x
+        if !dragged, abs(x - pressed.x) < 6 { return }
+        dragged = true
+        hall?.dragged(by: Float((x - before) / bounds.width), total: Float((x - pressed.x) / bounds.width))
+        before = x
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let start = pressed, bounds.width > 0 else { return }
+        pressed = nil
+        let point = convert(event.locationInWindow, from: nil)
+        if dragged { hall?.dropped(total: Float((point.x - start.x) / bounds.width)) } else { hall?.tapped(at: point, in: bounds.size) }
+    }
+
+    /// Two fingers on the trackpad turn the head like a finger on the iPad.
+    override func scrollWheel(with event: NSEvent) {
+        guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty, bounds.width > 0 else { return }
+        if event.phase == .began { scrolled = 0; scrolling = true }
+        guard scrolling else { return }
+        if event.phase == .ended || event.phase == .cancelled {
+            scrolling = false
+            hall?.dropped(total: Float(scrolled / bounds.width))
+        } else {
+            scrolled += event.scrollingDeltaX
+            hall?.dragged(by: Float(event.scrollingDeltaX / bounds.width), total: Float(scrolled / bounds.width))
+        }
+    }
+}
+
+/// The 3D hall as a SwiftUI view.
+struct HallView: NSViewRepresentable {
+    let hall: Hall
+    var video: UIView? = nil
+
+    func makeNSView(context: Context) -> HallStageView {
+        let view = MTKView(frame: .zero, device: HallEngine.shared?.device)
+        view.colorPixelFormat = .bgra8Unorm
+        view.depthStencilPixelFormat = .depth32Float
+        view.sampleCount = 4
+        view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        view.preferredFramesPerSecond = 60
+        view.delegate = hall
+        view.isPaused = !hall.isRunning
+        let stage = HallStageView(metal: view, video: video)
+        stage.hall = hall
+        hall.view = view
+        hall.stage = stage
+        return stage
+    }
+
+    func updateNSView(_ view: HallStageView, context: Context) {}
+
+    static func dismantleNSView(_ view: HallStageView, coordinator: ()) {
+        view.metal.isPaused = true
+        view.metal.delegate = nil
+    }
+}
+#endif

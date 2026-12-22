@@ -2,7 +2,9 @@ import Foundation
 import Observation
 import SalaKit
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 @MainActor
 @Observable
@@ -77,6 +79,13 @@ final class AppModel {
     /// Only iPad (and Mac) has the 3D hall; it stays the same one for the whole life of the app.
     @ObservationIgnored private(set) lazy var homeHall: Hall? = Self.hasHall ? Hall(curtainClosed: true) : nil
     static var hasHall: Bool { UIDevice.current.userInterfaceIdiom == .pad && HallEngine.shared != nil }
+
+    /// The Mac's title bar floats over the hall and the film: what stands at the top starts below it.
+    #if os(macOS)
+    static let titleBar: CGFloat = 32
+    #else
+    static let titleBar: CGFloat = 0
+    #endif
 
     static var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
@@ -370,7 +379,11 @@ final class AppModel {
             if homeSession?.baseURL.isTailscale == true {
                 return "Non riesco a raggiungere il server. Controlla che Tailscale sia attivo su questo dispositivo e sul NAS."
             }
+            #if os(macOS)
+            return "Non riesco a raggiungere il server. Controlla di essere nella rete di casa e che Sala sia attiva in Impostazioni di Sistema › Privacy e sicurezza › Rete locale."
+            #else
             return "Non riesco a raggiungere il server. Controlla di essere sul Wi-Fi di casa e che Sala sia attiva in Impostazioni › Privacy e sicurezza › Rete locale."
+            #endif
         }
         return (error as? SalaError)?.message ?? error.localizedDescription
     }

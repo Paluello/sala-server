@@ -1,0 +1,143 @@
+name: App Mac
+
+# Compila Sala per Mac (target SalaMac di apple/project.yml), la apre in modalità demo e ne fa le schermate.
+# La release si pubblica a mano, con il campo "version": non è mai "latest", così AltStore continua a leggere quella iPhone/iPad.
+
+on:
+  push:
+    branches: [main, 'claude/project-thread-hx1ed7']
+    paths: ['apple/**', '.github/workflows/mac.yml', '!apple/docs/**']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Pubblica la release con questo tag (es. mac-v0.7.0). Vuoto: solo la prova."
+        required: false
+        default: ""
+      os:
+        description: "Macchina su cui compilare la release"
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    # L'app è solo per chip Apple, come iroh. Una macchina Intel la compila ma non la apre: serve se le altre sono occupate.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.version != '' && format('["{0}"]', inputs.os) || '["macos-26", "macos-26-intel"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode 26 and generate the project
+        working-directory: apple
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then echo "No Xcode 26 on this runner"; exit 1; fi
+          sudo xcode-select -s "$XCODE"
+          # Dalla release e non da brew, che sui Mac Intel lo ricompila e ci mette dieci minuti.
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+      # Stessa cache delle schermate iPad: VLCKit pesa quasi 800 MB.
+      - uses: actions/cache@v4
+        with:
+          path: apple/pacchetti
+          key: vlckit-3.6.0-iroh-1.2.0
+          restore-keys: vlckit-3.6.0
+      - name: Build
+        working-directory: apple
+        run: |
+          set -o pipefail
+          build() {
+            xcodebuild -project Sala.xcodeproj -scheme SalaMac -configuration "$1" -destination "generic/platform=macOS" \
+              -derivedDataPath build -clonedSourcePackagesDirPath pacchetti -skipPackagePluginValidation "${@:2}" build > "build-$1.log" 2>&1 \
+              || { grep -E "error:" "build-$1.log" | sort -u | head -100; tail -5 "build-$1.log"; exit 1; }
+          }
+          build Debug ONLY_ACTIVE_ARCH=NO
+          if [ -n "${{ inputs.version }}" ]; then build Release; fi
+      - name: Screenshots in demo mode
+        if: runner.arch == 'ARM64'
+        working-directory: apple
+        run: |
+          mkdir -p docs/screens/mac
+          APP=build/Build/Products/Debug/Sala.app
+          codesign -dv "$APP" 2>&1 | head -5
+          swiftc -o finestre tools/windows.swift
+          clang -dynamiclib -framework OpenGL -Wno-deprecated-declarations -o opengl.dylib tools/vlc/opengl.c
+          shot() {
+            # Ogni opzione ha un valore: una parola in più per il Mac è un file da aprire, e la finestra non si apre.
+            name=$1; shift
+            open -n "$APP" ${EXTRA:+--env "$EXTRA"} --stdout "$PWD/$name.log" --stderr "$PWD/$name.log" --args "$@"
+            sleep 10
+            pid=$(pgrep -n -f "$APP/Contents/MacOS/Sala" || true)
+            if [ -z "$pid" ]; then echo "::error::Sala si è chiusa da sola: $name"; tail -30 "$name.log"; return; fi
+            echo "== $name"; ./finestre "$pid" | tee finestre.txt; tail -5 "$name.log" || true
+            win=$(grep "livello 0 " finestre.txt | head -1 | cut -d' ' -f1)
+            screencapture -x -o -l"$win" "docs/screens/mac/$name.png" || screencapture -x "docs/screens/mac/$name.png" || true
+            kill "$pid"; sleep 1
+          }
+          # Lo schermo di queste macchine è piccolo: si prende il più grande che offrono.
+          system_profiler SPDisplaysDataType | grep -iE "resolution|metal|chipset" || true
+          shot primo-avvio   # senza opzioni, come la apre una persona
+          demo() { name=$1; shift; shot "$name" -SalaDemo YES "$@"; }
+          demo scarto -SalaDemoRoute home
+          demo home -SalaDemoRoute home
+          demo parete -SalaDemoWall left
+          demo scheda -SalaDemoRoute movie
+          demo player -SalaDemoRoute player
+          demo in-sala -SalaDemoRoute player -SalaDemoAround YES
+          # Il video di VLC vuole una scheda grafica che qui non c'è: vedi tools/vlc/opengl.c.
+          EXTRA="DYLD_INSERT_LIBRARIES=$PWD/opengl.dylib"
+          demo film-vero -SalaDemoRoute player -SalaDemoFile "$PWD/tools/prova.mp4"
+          demo film-vero-in-sala -SalaDemoRoute player -SalaDemoAround YES -SalaDemoFile "$PWD/tools/prova.mp4"
+          EXTRA=
+          demo film -SalaDemoRoute all
+          demo serie -SalaDemoRoute series
+          demo serie-scheda -SalaDemoRoute show
+          demo episodio-successivo -SalaDemoRoute player -SalaDemoItem s01-2-5 -SalaDemoNext YES
+          demo aggiungi -SalaDemoRoute discover
+          demo in-arrivo -SalaDemoRoute requests
+          demo impostazioni -SalaDemoRoute settings
+          demo accesso -SalaDemoRoute login
+          demo connessione -SalaDemoRoute connection -SalaDemoAway YES
+          demo abbina -SalaDemoRoute pair
+          rm -f docs/screens/mac/scarto.png
+          ls ~/Library/Logs/DiagnosticReports 2>/dev/null | head
+      - name: Package
+        if: inputs.version != ''
+        working-directory: apple
+        run: |
+          APP=build/Build/Products/Release/Sala.app
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+          lipo -archs "$APP/Contents/MacOS/Sala"
+          ditto -c -k --keepParent "$APP" Sala-Mac.zip
+          ls -lh Sala-Mac.zip
+      - name: Publish release
+        if: inputs.version != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Sala per Mac ${{ inputs.version }}
+          make_latest: false
+          body_path: apple/release-notes/${{ inputs.version }}.md
+          files: apple/Sala-Mac.zip
+      - name: Commit screenshots
+        if: always() && github.ref != 'refs/heads/main'   # su main non si scrive da qui
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add apple/docs/screens/mac 2>/dev/null || exit 0
+          git commit -m "Schermate Sala per Mac (modalità demo)" || exit 0
+          git pull --no-rebase --no-edit -X ours
+          git push

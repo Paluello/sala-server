@@ -1,5 +1,8 @@
+import Foundation
 import SalaKit
+#if canImport(UIKit)
 import UIKit
+#endif
 
 struct PlaybackRequest: Identifiable {
     let id = UUID()
@@ -19,6 +22,7 @@ struct PlaybackRequest: Identifiable {
     var notice: String? = nil
 
     func url(quality: StreamQuality, audioStreamIndex: Int?, playSessionId: String) -> URL {
+        if let file = Demo.file { return file }
         if let folder { return folder.appending(path: fileName) }
         if quality.isConverted {
             return JellyfinURLs.converted(session: session, deviceId: deviceId, itemId: movie.id, mediaSourceId: source.id,

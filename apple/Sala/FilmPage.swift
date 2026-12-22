@@ -213,9 +213,11 @@ struct FilmPage<Info: View, More: View>: View {
         }
         .overlay { SlowOpening(projection: projection) }
         .onChange(of: model.playing == nil) { _, closed in if closed { projection.closed(model: model) } }
+        #if os(iOS)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarVisibility(projection.leaving ? .hidden : .automatic, for: .navigationBar)
         .toolbarVisibility(projection.leaving && projection.hall != nil ? .hidden : .automatic, for: .tabBar)
+        #endif
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: id) {

@@ -1,7 +1,9 @@
 import AVFoundation
 import SalaKit
 import SwiftUI
+#if os(iOS)
 import VisionKit
+#endif
 
 /// Impostazioni › Connessione: how Sala reaches home, and what it does when you are not there.
 struct ConnectionView: View {
@@ -25,7 +27,7 @@ struct ConnectionView: View {
             }
             Section {
                 if link.info == nil {
-                    NavigationLink("Abbina con il codice QR") { PairView() }
+                    NavigationLink("Abbina con il \(PairView.codeName)") { PairView() }
                 } else {
                     LabeledContent("Fuori casa", value: "Pronto")
                     Toggle("Qualità automatica fuori casa", isOn: $model.autoQualityAway)
@@ -77,7 +79,7 @@ struct ConnectionView: View {
                 : "Sala è collegata a casa tua con iroh: un collegamento cifrato, senza Tailscale e senza porte aperte."
         case .silent:
             link.info == nil
-                ? "Jellyfin non risponde. Se sei fuori casa, abbina Sala-server con il suo codice QR."
+                ? "Jellyfin non risponde. Se sei fuori casa, abbina Sala-server con il suo \(PairView.codeName)."
                 : "Non risponde né Jellyfin né Sala-server. Controlla che il NAS sia acceso."
         case .offline: "Questo dispositivo non ha rete. I film scaricati si guardano lo stesso."
         case .home, .checking: "Sala va dritta a Jellyfin quando risponde, altrimenti passa da Sala-server."
@@ -111,17 +113,27 @@ struct PairView: View {
     @State private var error: String?
     @State private var lastRead: String?
 
+    #if os(macOS)
+    /// A Mac has the page on its own screen: nothing to frame with a camera.
+    static let codeName = "codice"
+    #else
+    static let codeName = "codice QR"
+    #endif
+    private static let help = "Sul computer di casa apri la pagina di Sala-server, sezione Abbina un dispositivo: è l'indirizzo del NAS con :8585/pair alla fine. Il codice vale 10 minuti e per un solo dispositivo."
+
     var body: some View {
         Form {
             if invite == nil {
+                #if os(iOS)
                 Section {
                     QRCamera { read($0) }
                         .frame(height: 320)
                         .listRowInsets(EdgeInsets())
                         .overlay { if working { ProgressView().controlSize(.large) } }
                 } footer: {
-                    Text("Sul computer di casa apri la pagina di Sala-server, sezione Abbina un dispositivo: è l'indirizzo del NAS con :8585/pair alla fine. Il codice vale 10 minuti e per un solo dispositivo.")
+                    Text(Self.help)
                 }
+                #endif
                 Section {
                     TextField("Incolla il codice", text: $code, axis: .vertical)
                         .lineLimit(1...3)
@@ -130,7 +142,16 @@ struct PairView: View {
                     Button("Abbina") { if let invite = SalaBridge.PairInvite(code) { pair(invite) } }
                         .disabled(SalaBridge.PairInvite(code) == nil || working)
                 } header: {
+                    #if os(iOS)
                     Text("Oppure con il codice")
+                    #endif
+                } footer: {
+                    #if os(macOS)
+                    HStack(spacing: 8) {
+                        Text(Self.help)
+                        if working { ProgressView().controlSize(.small) }
+                    }
+                    #endif
                 }
             } else if working {
                 Section {
@@ -179,6 +200,7 @@ struct PairView: View {
     }
 }
 
+#if os(iOS)
 /// The camera, or why it is not there.
 private struct QRCamera: View {
     let onCode: (String) -> Void
@@ -239,3 +261,4 @@ private struct QRScanner: UIViewControllerRepresentable {
         }
     }
 }
+#endif

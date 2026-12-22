@@ -77,7 +77,9 @@ struct HomeView: View {
                 FlatHome(shelf: shelf)
             }
         }
+        #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
+        #endif
         .task(id: model.libraryVersion) {
             await shelf.load(model)
             // Away from the server, Home keeps trying: it fills by itself when the network comes back.
@@ -111,12 +113,15 @@ struct HallHome: View {
             SlowOpening(projection: projection)
         }
         .ignoresSafeArea()
+        #if os(iOS)
         .toolbarVisibility(projection.leaving ? .hidden : .automatic, for: .tabBar)
+        #endif
         .onAppear {
             hall.onPoster = { id in putOnScreen(id) }
             hall.onScreen = { place == .home ? go(.film) : go(.home) }
             hall.onTurn = { go($0) }
             projection.hall = hall
+            if hall.place != place, !projection.leaving { hall.go(place) }   // left on a wall, found again on the screen
             if let film { light(film) }
         }
         .onChange(of: shelf.resume, initial: true) { shelfChanged() }
@@ -145,7 +150,7 @@ struct HallHome: View {
             ErrorBox(message: error) { Task { await shelf.load(model) } }
         } else if shelf.loaded, shelf.isEmpty {
             ContentUnavailableView("Nessun film", systemImage: "film",
-                                   description: Text("La libreria film di Jellyfin è vuota. Con il + in alto ne aggiungi uno."))
+                                   description: Text("La libreria film di Jellyfin è vuota. Da Aggiungi ne trovi uno."))
         } else if let film {
             switch place {
             case .left, .right: wallTexts
@@ -159,6 +164,7 @@ struct HallHome: View {
                 .accessibilityLabel("Torna alla sala")
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(24)
+                .padding(.top, AppModel.titleBar)
             default: homeTexts(film)
             }
         }
@@ -227,9 +233,15 @@ struct HallHome: View {
         .buttonStyle(.plain)
     }
 
+    #if os(macOS)
+    private static let wallHint = "Fai clic su una locandina: va sullo schermo."
+    #else
+    private static let wallHint = "Tocca una locandina: va sullo schermo."
+    #endif
+
     private var wallTexts: some View {
         VStack(spacing: 10) {
-            Text("Tocca una locandina: va sullo schermo.").foregroundStyle(.secondary)
+            Text(Self.wallHint).foregroundStyle(.secondary)
             Button { go(.home) } label: {
                 HStack(spacing: 8) {
                     if place == .right { Image(systemName: "chevron.left") }

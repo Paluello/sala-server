@@ -1,7 +1,9 @@
 import Observation
 import SalaKit
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 import VLCKitSPM
 
 struct Track: Identifiable, Hashable {
@@ -178,7 +180,7 @@ final class VLCController {
     }
 
     func start() {
-        if Demo.isOn { return startDemo() }
+        if Demo.isOn, Demo.file == nil { return startDemo() }
         player.play()
         addSubtitleFiles()
         reporter.start(seconds: time)
@@ -440,6 +442,14 @@ final class VLCController {
     }
 }
 
+#if os(macOS)
+struct VLCVideoView: NSViewRepresentable {
+    let controller: VLCController
+
+    func makeNSView(context: Context) -> UIView { controller.surface }
+    func updateNSView(_ view: UIView, context: Context) {}
+}
+#else
 struct VLCVideoView: UIViewRepresentable {
     let controller: VLCController
 
@@ -449,6 +459,7 @@ struct VLCVideoView: UIViewRepresentable {
 
     func updateUIView(_ uiView: UIView, context: Context) {}
 }
+#endif
 
 /// The panels that open from the bar under the timeline, one per subject, like Prime Video.
 enum PlayerPanel: String, Identifiable {
@@ -519,6 +530,9 @@ struct PlayerScreen: View {
             Color.clear
                 .contentShape(.rect)
                 .ignoresSafeArea()
+                #if os(macOS)
+                .onTapGesture(count: 2) { PlayerKeys.toggleFullScreen() }
+                #endif
                 .onTapGesture { backgroundTapped() }
                 .gesture(MagnifyGesture().onEnded { value in
                     guard !around else { return }
@@ -579,6 +593,15 @@ struct PlayerScreen: View {
             }
         }
         .allowsHitTesting(!closing)
+        #if os(macOS)
+        .modifier(PlayerKeys(
+            playPause: { controller.togglePlay(); wake() },
+            skip: { controller.skip($0); wake() },
+            escape: {
+                if panel != nil { backgroundTapped() } else if PlayerKeys.isFullScreen { PlayerKeys.toggleFullScreen() } else { close() }
+            },
+            moved: wake))
+        #endif
         .statusBarHidden(!showControls)
         .persistentSystemOverlays(showControls ? .automatic : .hidden)
         .tint(.white)
@@ -1052,12 +1075,23 @@ struct PlayerScreen: View {
         if showControls { scheduleHide() }
     }
 
+    #if os(macOS)
+    /// The mouse moved or a key was pressed: the controls come back for a while.
+    private func wake() {
+        if !showControls { withAnimation(.easeOut(duration: 0.2)) { showControls = true } }
+        scheduleHide()
+    }
+    #endif
+
     private func scheduleHide() {
         hideTask?.cancel()
         hideTask = Task {
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled, controller.isPlaying, scrubbing == nil, panel == nil else { return }
             withAnimation(.easeOut(duration: 0.3)) { showControls = false }
+            #if os(macOS)
+            NSCursor.setHiddenUntilMouseMoves(true)
+            #endif
         }
     }
 

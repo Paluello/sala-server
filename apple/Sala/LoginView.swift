@@ -77,12 +77,13 @@ struct LoginView: View {
                             SettingsLabel("Non sei a casa?", icon: "qrcode.viewfinder", color: .gray)
                         }
                     } footer: {
-                        Text("Se sul NAS hai Sala-server, entri da qualunque rete con il suo codice QR.")
+                        Text("Se sul NAS hai Sala-server, entri da qualunque rete con il suo \(PairView.codeName).")
                     }
                 }
             }
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
+            .scrollContentBackground(.hidden)
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
             .background(Color(.systemGroupedBackground))

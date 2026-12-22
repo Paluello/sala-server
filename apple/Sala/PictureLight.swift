@@ -1,5 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 /// The light a picture gives off: six average colours for the 3D hall, and one tint for buttons and bars.
 struct PictureLight {

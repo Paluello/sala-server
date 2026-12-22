@@ -57,7 +57,9 @@ struct SettingsView: View {
             if AppModel.hasHall {
                 Section {
                     Toggle(isOn: $model.aroundHall) { SettingsLabel("Guarda in sala", icon: "chair.lounge.fill", color: .red) }
+                    #if os(iOS)
                     Toggle(isOn: $model.hallFollows) { SettingsLabel("Segui i movimenti dell'iPad", icon: "gyroscope", color: .orange) }
+                    #endif
                     Button("Rivedi il sipario") {
                         model.tab = .home
                         model.curtainAgain += 1

@@ -273,7 +273,7 @@ struct ServerConnectView: View {
                 NavigationLink {
                     PairView()
                 } label: {
-                    SettingsLabel("Collega con il codice QR", icon: "qrcode.viewfinder", color: .gray)
+                    SettingsLabel("Collega con il \(PairView.codeName)", icon: "qrcode.viewfinder", color: .gray)
                 }
             } footer: {
                 Text("Funziona da qualunque rete, anche fuori casa.")

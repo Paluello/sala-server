@@ -1,5 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 /// The app speaks Apple's language: system font, colours and controls. Only the cinema has a look of its own:
 /// the hall, the titles of the films on screen, and the light they throw (`AppModel.light`).

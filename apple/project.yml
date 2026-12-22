@@ -4,6 +4,7 @@ options:
   developmentLanguage: it
   deploymentTarget:
     iOS: "26.0"
+    macOS: "26.0"
 packages:
   SalaKit:
     path: Packages/SalaKit
@@ -20,7 +21,9 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "26.0"
-    sources: [Sala]
+    sources:
+      - path: Sala
+        excludes: ["Mac*.swift"]
     info:
       path: Sala/Info.plist
       properties:
@@ -71,6 +74,54 @@ targets:
         Release:
           # The invented artwork is only for screenshots.
           EXCLUDED_SOURCE_FILE_NAMES: "demo-*"
+  # The Mac app: the same pages, with its own window, menus and VLC view (Mac*.swift).
+  SalaMac:
+    type: application
+    platform: macOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Sala
+        excludes: [Assets.xcassets, Info.plist]
+      - path: SalaMac
+        excludes: [Info.plist]
+    info:
+      path: SalaMac/Info.plist
+      properties:
+        CFBundleDisplayName: Sala
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.entertainment
+        ATSApplicationFontsPath: .
+        NSLocalNetworkUsageDescription: Sala si collega al tuo server Jellyfin nella rete di casa.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        # sala://pair?t=…: the button of Sala-server's /pair page.
+        CFBundleURLTypes:
+          - CFBundleURLName: me.paluello.sala.pair
+            CFBundleURLSchemes: [sala]
+    dependencies:
+      - package: SalaKit
+        product: SalaKit
+      - package: VLCKitSPM
+        product: VLCKitSPM
+      - package: IrohLib
+        product: IrohLib
+    settings:
+      base:
+        PRODUCT_NAME: Sala
+        PRODUCT_MODULE_NAME: SalaMac
+        PRODUCT_BUNDLE_IDENTIFIER: me.paluello.sala.mac
+        MARKETING_VERSION: "0.8.0"
+        CURRENT_PROJECT_VERSION: "2"
+        # iroh has no version for Intel Macs.
+        ARCHS: arm64
+        SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+      configs:
+        Release:
+          EXCLUDED_SOURCE_FILE_NAMES: "demo-*"
   # Only for the screenshots: turns the simulator, which simctl cannot do.
   Gira:
     type: bundle.ui-testing
@@ -88,6 +139,10 @@ schemes:
     build:
       targets:
         Sala: all
+  SalaMac:
+    build:
+      targets:
+        SalaMac: all
   Gira:
     build:
       targets:

@@ -28,6 +28,7 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
     }
 }
 
+#if os(iOS)
 /// Tabs at the top on iPad (they turn into a sidebar on request), like the Apple TV and Music apps.
 /// Settings are a tab of their own, never a button on Home.
 struct MainView: View {
@@ -105,6 +106,7 @@ struct MainView: View {
         }
     }
 }
+#endif
 
 extension View {
     /// A film opens its page; a series, a season or an episode opens the series' page.

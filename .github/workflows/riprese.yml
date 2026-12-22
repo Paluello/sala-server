@@ -53,7 +53,8 @@ jobs:
             xcrun simctl spawn "$d" defaults write -g AppleLocale it_IT
             xcrun simctl shutdown "$d"; xcrun simctl boot "$d"; xcrun simctl bootstatus "$d" -b
             xcrun simctl ui "$d" appearance dark
-            xcrun simctl status_bar "$d" override --time "21:00" --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4
+            bar() { xcrun simctl status_bar "$d" override --time "$1" --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4; }
+            bar "2026-12-22T21:00:00.000+01:00" || bar "9:41" || echo "barra di stato non cambiata"
           done
       - name: Build
         working-directory: apple

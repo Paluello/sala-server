@@ -43,8 +43,9 @@ jobs:
       - name: Test del ponte
         run: |
           set -o pipefail
-          uv sync --frozen
-          uv run python apple/ProvaPonte/server.py "$RUNNER_TEMP/ponte.json" > "$RUNNER_TEMP/ponte.log" 2>&1 &
+          # libtorrent non ha una versione per ogni Mac, e il ponte non la usa.
+          uv sync --frozen --python 3.13 --no-install-package libtorrent
+          uv run --no-sync python apple/ProvaPonte/server.py "$RUNNER_TEMP/ponte.json" > "$RUNNER_TEMP/ponte.log" 2>&1 &
           for _ in $(seq 40); do [ -s "$RUNNER_TEMP/ponte.json" ] && break; sleep 1; done
           cd apple/ProvaPonte
           PONTE="$RUNNER_TEMP/ponte.json" swift test 2>&1 | grep -v "^\[" || { cat "$RUNNER_TEMP/ponte.log"; exit 1; }

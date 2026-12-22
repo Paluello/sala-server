@@ -13,6 +13,9 @@ Sala per Mac alla pari con quella per iPhone e iPad. Richiede macOS 26 o success
 ## Bug sistemati
 
 - Scegliere un altro episodio mentre ne guardavi uno bloccava il player: ora il nuovo episodio parte al suo posto.
+- I film scaricati in qualità Alta, Media o Bassa con i sottotitoli correvano da soli fino alla fine, senza farsi vedere. Quelli già scaricati vanno bene così.
+- Riprendendo un film in quelle qualità il contatore dei minuti ripartiva da zero, e a Jellyfin arrivava la posizione sbagliata.
+- Sempre in quelle qualità, un salto lontano poteva chiudere il film.
 - Se la rete cambia mentre usi l'app, le liste si ricaricano da sole invece di restare con un errore.
 
 ## Come si installa

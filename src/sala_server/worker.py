@@ -148,7 +148,7 @@ class Worker(SeasonSteps):
 
     async def _step(self, session, request: Request, prefs: Preferences) -> None:
         state = request.state
-        if state == RequestState.QUEUED:
+        if state in (RequestState.QUEUED, RequestState.SEARCHING):  # searching: the server stopped halfway
             if request.is_season:
                 await self._search_season(session, request, prefs)
             else:
@@ -178,6 +178,8 @@ class Worker(SeasonSteps):
         if not sources:
             self._fail(request, "Non c'è nessuna fonte nelle impostazioni del server")
             return
+        # Saved before asking the sources: they can take longer than the others wait for the database.
+        await session.commit()
         try:
             found, errors = await self.services.torznab.search_all(
                 [_source_config(s) for s in sources],

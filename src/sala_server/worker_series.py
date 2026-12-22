@@ -109,6 +109,8 @@ class SeasonSteps:
         if not sources:
             self._fail(request, "Non c'è nessuna fonte nelle impostazioni del server")
             return
+        # Saved before asking the sources: they can take longer than the others wait for the database.
+        await session.commit()
         try:
             found, errors = await self.services.torznab.search_all_seasons(
                 [source_config(s) for s in sources],

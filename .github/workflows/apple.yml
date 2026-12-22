@@ -1,12 +1,11 @@
 name: App Apple
 
 # Compila l'app Sala (cartella apple/) e prepara l'.ipa non firmata per AltStore.
-# Su push di un tag "apple-v*" crea anche una release in bozza con l'.ipa allegata.
+# La release si pubblica a mano, con il campo "version".
 
 on:
   push:
     paths: ['apple/**', '.github/workflows/apple.yml']
-    tags: ['apple-v*']
   pull_request:
     paths: ['apple/**', '.github/workflows/apple.yml']
   workflow_dispatch:
@@ -96,14 +95,6 @@ jobs:
             apple/build/Sala.ipa
             apple/build/altstore-app.json
             apple/build/sala-icon.png
-      - name: Tag release
-        if: startsWith(github.ref, 'refs/tags/apple-v')
-        uses: softprops/action-gh-release@v2
-        with:
-          draft: false
-          prerelease: true
-          files: apple/build/Sala.ipa
-          generate_release_notes: true
 
   screens:
     if: inputs.screens

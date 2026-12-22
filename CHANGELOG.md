@@ -1,5 +1,14 @@
 # Novità di Sala-server
 
+## 1.4.0
+
+Novità
+- Da fuori casa senza VPN: Sala-server fa da ponte verso sé stesso e verso Jellyfin con iroh, senza aprire porte sul router. Lo userà l'app Sala dalla versione 0.8.
+- Pagina `/pair` con un QR per abbinare iPad e iPhone (10 minuti, un solo dispositivo), anche da Impostazioni › Da fuori casa.
+- Prova di velocità attraverso il ponte, perché l'app scelga la qualità del film prima di farlo partire.
+- Ha identità e porta sue (UDP 8586): convive con il ponte di Jade-Server sullo stesso NAS. Impostazioni `SALA_BRIDGE_ENABLED`, `SALA_BRIDGE_PORT` e `SALA_BRIDGE_RELAY`.
+- API: `GET /api/v1/bridge`; `GET /api/v1/health` dice lo stato del ponte.
+
 ## 1.3.0
 
 Novità

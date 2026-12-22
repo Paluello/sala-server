@@ -1096,6 +1096,14 @@ async function settingsScreen() {
             <form id="add-source">${sourceFields()}<p class="error" id="src-error" role="alert"></p><button type="submit">Aggiungi la fonte</button></form>
           </div></details></section>
 
+        <section aria-labelledby="h-away"><h2 class="section-title" id="h-away">Da fuori casa</h2>
+          <p class="lead">${{
+            online: "Il collegamento è attivo. Abbina un iPad o un iPhone e l'app raggiunge casa anche da fuori, senza VPN.",
+            starting: "Il collegamento si sta avviando. Ricarica la pagina tra poco.",
+            failed: "Il collegamento non è partito: il motivo è nel registro di Sala-server.",
+          }[health.bridge] || "Il collegamento è spento su questo server."}</p>
+          ${health.bridge === "online" ? '<a class="button" href="/pair">Abbina un dispositivo</a>' : ""}</section>
+
         <section aria-labelledby="h-tmdb"><h2 class="section-title" id="h-tmdb">Catalogo TMDB</h2>
           <p class="lead">${tmdb.configured ? "La chiave è salvata. Scrivine una nuova solo se vuoi cambiarla." : "Manca la chiave: senza, la ricerca dei film non funziona."}</p>
           <form id="tmdb-form"><div class="field"><label for="tmdb">${tmdb.configured ? "Nuova chiave" : "Chiave"} TMDB</label><input id="tmdb" type="password" autocomplete="off" spellcheck="false"></div>

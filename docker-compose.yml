@@ -14,6 +14,9 @@ services:
       # La porta da cui chi condivide si collega. Aprila sul router per ricevere più in fretta (facoltativo).
       - "6881:6881/tcp"
       - "6881:6881/udp"
+      # Il collegamento da fuori casa (iroh). Funziona anche senza aprirla sul router; aprirla aiuta a
+      # collegarsi direttamente quando la rete dove sei è difficile (facoltativo).
+      - "8586:8586/udp"
     environment:
       # L'indirizzo di Jellyfin visto dal container (IP del NAS e porta di Jellyfin).
       SALA_JELLYFIN_URL: "http://192.168.1.10:8096"

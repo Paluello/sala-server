@@ -7,7 +7,8 @@
 - Riprendi il film direttamente dalla Home, senza passare dalla scheda.
 - I pulsanti e le barre prendono il colore del film che hai davanti. Caratteri nuovi per titoli e testi.
 - Film: scegli tra Da finire, 4K e i generi che hai in libreria.
-- Aggiungi: prima di cercare vedi i film di tendenza della settimana.
+- Cercare un film nuovo ora è ben diverso dal cercare tra i tuoi: la pagina Aggiungi si apre con il + (la lente resta solo in Film), le sue locandine hanno un +, e quelli che hai già stanno a parte. Prima di scrivere vedi i film di tendenza della settimana.
+- Se cerchi in Film un titolo che non hai, un pulsante lo cerca tra i film nuovi.
 - In arrivo: la locandina si accende dal basso man mano che il film arriva, con il tempo che manca.
 - Audio e sottotitoli hanno nomi semplici, come "Italiano 5.1".
 

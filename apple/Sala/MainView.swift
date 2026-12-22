@@ -19,7 +19,7 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
         switch self {
         case .home: "house"
         case .all: "film.stack"
-        case .discover: "plus.magnifyingglass"
+        case .discover: "plus"
         case .requests: "arrow.down.circle"
         case .settings: "gearshape"
         }
@@ -59,9 +59,9 @@ struct MainView: View {
             Tab(SidebarItem.settings.title, systemImage: SidebarItem.settings.icon, value: .settings) {
                 NavigationStack { SettingsView() }
             }
-            // "Aggiungi" is a search for films you do not have: it sits apart at the end of the bar,
-            // as search does in Disney+ and Prime Video, so every tab fits with the iPad upright.
-            Tab(SidebarItem.discover.title, systemImage: "magnifyingglass", value: .discover, role: .search) {
+            // "Aggiungi" is for films you do not have: it sits apart at the end of the bar with a plus.
+            // The magnifying glass is only in Film, where you look among your own.
+            Tab(SidebarItem.discover.title, systemImage: SidebarItem.discover.icon, value: .discover, role: .search) {
                 NavigationStack { DiscoverView() }
             }
         }

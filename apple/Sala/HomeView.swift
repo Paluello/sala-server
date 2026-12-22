@@ -107,7 +107,7 @@ struct HallHome: View {
             ErrorBox(message: error) { Task { await shelf.load(model) } }
         } else if shelf.loaded, shelf.isEmpty {
             ContentUnavailableView("Nessun film", systemImage: "film",
-                                   description: Text("La libreria film di Jellyfin è vuota. Con la lente in alto ne cerchi uno da aggiungere."))
+                                   description: Text("La libreria film di Jellyfin è vuota. Con il + in alto ne aggiungi uno."))
         } else if let film {
             switch place {
             case .left, .right: wallTexts
@@ -297,7 +297,7 @@ struct FlatHome: View {
                     ErrorBox(message: error) { Task { await shelf.load(model) } }.padding(.top, 160)
                 } else if shelf.loaded {
                     ContentUnavailableView("Nessun film", systemImage: "film",
-                                           description: Text("La libreria film di Jellyfin è vuota. Con la lente in basso ne cerchi uno da aggiungere."))
+                                           description: Text("La libreria film di Jellyfin è vuota. Con il + in basso ne aggiungi uno."))
                         .padding(.top, 160)
                 } else {
                     HomeSkeleton()

@@ -37,7 +37,7 @@ struct RequestsView: View {
                         ErrorBox(message: error) { Task { await load() } }
                     } else if loaded, sorted.isEmpty {
                         ContentUnavailableView("Niente in arrivo", systemImage: "tray",
-                                               description: Text("I film che aggiungi con la lente compaiono qui finché non sono pronti."))
+                                               description: Text("I film che aggiungi con il + compaiono qui finché non sono pronti."))
                     } else if !loaded {
                         ProgressView()
                     }

@@ -92,7 +92,14 @@ struct AllMoviesView: View {
             ErrorBox(message: error) { Task { await reload() } }
         } else if loaded, movies.isEmpty {
             if !search.isEmpty {
-                ContentUnavailableView.search(text: search)
+                ContentUnavailableView {
+                    Label("Non è tra i tuoi film", systemImage: "magnifyingglass")
+                } description: {
+                    Text("Nella tua libreria non c'è niente con \"\(search)\".")
+                } actions: {
+                    Button { model.titleToAdd = search; model.tab = .discover } label: { Label("Cercalo tra i film nuovi", systemImage: "plus") }
+                        .buttonStyle(.main)
+                }
             } else if filter == .unfinished {
                 ContentUnavailableView("Niente da finire", systemImage: "checkmark", description: Text("I film che lasci a metà compaiono qui."))
             } else {

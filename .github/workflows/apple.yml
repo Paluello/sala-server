@@ -187,6 +187,7 @@ jobs:
           phone iphone-scheda -SalaDemoRoute movie
           phone iphone-player -SalaDemoRoute player
           phone iphone-tutti -SalaDemoRoute all
+          pad aggiungi-ricerca -SalaDemoRoute discover -SalaDemoSearch faro -SalaDemoLandscape
           phone iphone-aggiungi -SalaDemoRoute discover
           phone iphone-in-arrivo -SalaDemoRoute requests
           phone iphone-impostazioni -SalaDemoRoute settings

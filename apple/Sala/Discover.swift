@@ -19,12 +19,18 @@ struct DiscoverView: View {
                 ServerConnectView()
             } else {
                 ScrollView {
+                    Text("Film che non hai ancora. Scegline uno e Sala-server lo cerca e lo mette nella tua libreria.")
+                        .foregroundStyle(Theme.secondaryText)
+                        .frame(maxWidth: 620, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, PosterGrid.margin(width))
+                        .padding(.bottom, 14)
                     if term.isEmpty {
                         if trending.isEmpty {
                             ContentUnavailableView {
-                                Label("Cerca un film nuovo", systemImage: "sparkle.magnifyingglass")
+                                Label("Che film vuoi aggiungere?", systemImage: "plus")
                             } description: {
-                                Text("Scrivi un titolo: Sala-server cerca chi lo condivide e lo sistema nella tua libreria.")
+                                Text("Scrivi il titolo nel campo di ricerca.")
                             }
                             .padding(.top, 120)
                         } else {
@@ -37,11 +43,13 @@ struct DiscoverView: View {
                                                description: Text("Prova con una parola sola, o con il titolo originale."))
                             .padding(.top, 120)
                     } else {
-                        grid("Risultati", results)
+                        let new = results.filter { $0.inLibrary != true }, owned = results.filter { $0.inLibrary == true }
+                        if !new.isEmpty { grid("Da aggiungere", new) }
+                        if !owned.isEmpty { grid("Li hai già", owned) }
                     }
                 }
                 .overlay { if searching && results.isEmpty { ProgressView() } }
-                .searchable(text: $query, prompt: "Che film vuoi vedere?")
+                .searchable(text: $query, prompt: "Titolo di un film nuovo")
                 .task(id: query) {
                     try? await Task.sleep(for: .milliseconds(400))
                     guard !Task.isCancelled else { return }
@@ -52,11 +60,16 @@ struct DiscoverView: View {
                     // An older Sala-server has no list of the week: the page just invites to type.
                     if trending.isEmpty { trending = (try? await model.serverClient?.trending()) ?? [] }
                 }
+                .onChange(of: model.titleToAdd, initial: true) { _, title in
+                    guard let title else { return }
+                    query = title
+                    model.titleToAdd = nil
+                }
                 .navigationDestination(for: CatalogMovie.self) { CatalogDetailView(movie: $0) }
             }
         }
         .background(Theme.background)
-        .navigationTitle("Aggiungi")
+        .navigationTitle("Aggiungi film nuovi")
     }
 
     private func grid(_ title: String, _ movies: [CatalogMovie]) -> some View {
@@ -110,6 +123,17 @@ struct CatalogCell: View {
                     .frame(height: 28)
                     .background(.black.opacity(0.78), in: .capsule)
                     .padding(width == .regular ? 8 : 5)
+                }
+            }
+            // The plus tells these posters from the ones of your own films.
+            .overlay(alignment: .bottomTrailing) {
+                if mark == nil {
+                    Image(systemName: "plus")
+                        .font(.system(size: width == .regular ? 17 : 14, weight: .bold))
+                        .foregroundStyle(Theme.onLight)
+                        .frame(width: width == .regular ? 36 : 28, height: width == .regular ? 36 : 28)
+                        .background(Theme.ink, in: .circle)
+                        .padding(width == .regular ? 8 : 6)
                 }
             }
             .contentShape(.rect)

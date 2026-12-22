@@ -1,3 +1,4 @@
+import Foundation
 import SalaKit
 #if canImport(UIKit)
 import UIKit

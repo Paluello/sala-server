@@ -2,13 +2,14 @@ import SalaKit
 import SwiftUI
 
 enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
-    case home, all, discover, requests, settings
+    case home, all, series, discover, requests, settings
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .home: "Home"
         case .all: "Film"
+        case .series: "Serie"
         case .discover: "Aggiungi"
         case .requests: "In arrivo"
         case .settings: "Impostazioni"
@@ -19,6 +20,7 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
         switch self {
         case .home: "house"
         case .all: "film.stack"
+        case .series: "tv"
         case .discover: "plus"
         case .requests: "arrow.down.circle"
         case .settings: "gearshape"
@@ -33,6 +35,7 @@ struct MainView: View {
     @Environment(AppModel.self) private var model
     @State private var homePath = NavigationPath()
     @State private var allPath = NavigationPath()
+    @State private var seriesPath = NavigationPath()
 
     var body: some View {
         @Bindable var model = model
@@ -53,6 +56,17 @@ struct MainView: View {
                     AllMoviesView().movieDestination()
                 }
             }
+            Tab(SidebarItem.series.title, systemImage: SidebarItem.series.icon, value: .series) {
+                NavigationStack(path: $seriesPath) {
+                    AllSeriesView().movieDestination()
+                }
+                .task {
+                    // Screenshots: `-SalaDemoRoute show` opens a series' page.
+                    if Demo.isOn, Demo.value(after: "-SalaDemoShow") != nil || Demo.route == "show", seriesPath.isEmpty {
+                        seriesPath.append(Movie(id: Demo.value(after: "-SalaDemoShow") ?? "s01", name: "Il porto di vetro", type: "Series"))
+                    }
+                }
+            }
             Tab(SidebarItem.requests.title, systemImage: SidebarItem.requests.icon, value: .requests) {
                 NavigationStack { RequestsView() }
             }
@@ -60,10 +74,19 @@ struct MainView: View {
             Tab(SidebarItem.settings.title, systemImage: SidebarItem.settings.icon, value: .settings) {
                 NavigationStack { SettingsView() }
             }
-            // "Aggiungi" is for films you do not have: it sits apart at the end of the bar with a plus.
-            // The magnifying glass is only in Film, where you look among your own.
-            Tab(SidebarItem.discover.title, systemImage: SidebarItem.discover.icon, value: .discover, role: .search) {
-                NavigationStack { DiscoverView() }
+            // "Aggiungi" is for titles you do not have: it sits apart at the end of the bar with a plus.
+            // The magnifying glass is only in Film and Serie, where you look among your own.
+            // iPhone shows five tabs at most: there "Aggiungi" is the + at the top of Film and Serie.
+            if !AppModel.isPhone {
+                Tab(SidebarItem.discover.title, systemImage: SidebarItem.discover.icon, value: .discover, role: .search) {
+                    NavigationStack { DiscoverView().movieDestination() }
+                }
+            }
+        }
+        .sheet(isPresented: $model.adding) {
+            NavigationStack {
+                DiscoverView().movieDestination()
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fine") { model.adding = false } } }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
@@ -75,7 +98,7 @@ struct MainView: View {
         .task { await model.countRequests() }
         .task { await Downloads.shared.sync(model) }
         .task {
-            guard Demo.plays, let film = try? await model.client?.movie(userId: "demo", id: "f01") else { return }
+            guard Demo.plays, let film = try? await model.client?.movie(userId: "demo", id: Demo.value(after: "-SalaDemoItem") ?? "f01") else { return }
             model.present(try? await model.playback(of: film, fromStart: false), animated: false)
         }
     }
@@ -83,7 +106,23 @@ struct MainView: View {
 #endif
 
 extension View {
+    /// A film opens its page; a series, a season or an episode opens the series' page.
     func movieDestination() -> some View {
-        navigationDestination(for: Movie.self) { MovieDetailView(movie: $0) }
+        navigationDestination(for: Movie.self) { item in
+            if item.isSeries || item.isEpisode || item.isSeason {
+                SeriesDetailView(seriesId: item.isSeries ? item.id : (item.seriesId ?? item.id), opened: item)
+            } else {
+                MovieDetailView(movie: item)
+            }
+        }
+    }
+}
+
+/// iPhone: the + at the top of Film and Serie that opens "Aggiungi".
+struct AddButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button { model.add() } label: { Label("Aggiungi", systemImage: "plus") }
     }
 }

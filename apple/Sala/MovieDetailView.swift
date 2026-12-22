@@ -58,12 +58,13 @@ struct MovieInfo: View {
     let projection: Projection
 
     var body: some View {
-        Text(movie.title)
+        Text(movie.shelfTitle)
             .font(.title(58))
             .lineLimit(3)
             .minimumScaleFactor(0.6)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
+        EpisodeLine(movie: movie, centered: false)
         FilmFacts(movie: movie, centered: false)
         Remaining(movie: movie)
         FlowRow(line: 12) {
@@ -85,6 +86,21 @@ struct MovieInfo: View {
             Text(overview).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
         }
         if let source = movie.mediaSources?.first { FileInfo(source: source) }
+    }
+}
+
+/// Under a series' name: "S2 E5 · Il titolo dell'episodio". Nothing for a film.
+struct EpisodeLine: View {
+    let movie: Movie
+    var centered = true
+
+    var body: some View {
+        if let code = movie.episodeCode {
+            Text([code, movie.name].compactMap { $0 }.joined(separator: " · "))
+                .font(.title3.weight(.semibold))
+                .multilineTextAlignment(centered ? .center : .leading)
+                .lineLimit(2)
+        }
     }
 }
 

@@ -6,6 +6,7 @@ import SwiftUI
 struct MainView: View {
     @Environment(AppModel.self) private var model
     @State private var allPath = NavigationPath()
+    @State private var seriesPath = NavigationPath()
 
     var body: some View {
         @Bindable var model = model
@@ -35,8 +36,8 @@ struct MainView: View {
         .task { await model.countRequests() }
         .task { await Downloads.shared.sync(model) }
         .task {
-            guard Demo.plays, let film = try? await model.client?.movie(userId: "demo", id: "f01") else { return }
-            model.present(try? await model.playback(of: film, fromStart: false), animated: false)
+            guard Demo.plays, let film = try? await model.client?.movie(userId: "demo", id: Demo.value(after: "-SalaDemoItem") ?? "f01") else { return }
+            model.present(try? await model.playback(of: film, fromStart: Demo.file != nil), animated: false)
         }
     }
 
@@ -44,7 +45,15 @@ struct MainView: View {
         switch model.tab {
         case .home: NavigationStack { HomeView().movieDestination().navigationTitle("") }
         case .all: NavigationStack(path: $allPath) { AllMoviesView().movieDestination() }
-        case .discover: NavigationStack { DiscoverView() }
+        case .series:
+            NavigationStack(path: $seriesPath) { AllSeriesView().movieDestination() }
+                .task {
+                    // Screenshots: `-SalaDemoRoute show` opens a series' page.
+                    if Demo.isOn, Demo.route == "show", seriesPath.isEmpty {
+                        seriesPath.append(Movie(id: "s01", name: "Il porto di vetro", type: "Series"))
+                    }
+                }
+        case .discover: NavigationStack { DiscoverView().movieDestination() }
         case .requests: NavigationStack { RequestsView() }
         case .settings: NavigationStack { SettingsView() }
         }
@@ -52,7 +61,7 @@ struct MainView: View {
 }
 
 extension SidebarItem {
-    static let onMac: [SidebarItem] = [.home, .all, .discover, .requests, .settings]
+    static let onMac: [SidebarItem] = [.home, .all, .series, .discover, .requests, .settings]
 }
 
 /// The menu bar: the pages with ⌘1, ⌘2…, and Impostazioni with ⌘, as in every Mac app.

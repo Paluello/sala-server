@@ -63,6 +63,7 @@ struct LoginView: View {
         }
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
+        .scrollContentBackground(.hidden)
         .frame(maxWidth: 560)
         .frame(maxWidth: .infinity)
         .background(Color(.systemGroupedBackground))

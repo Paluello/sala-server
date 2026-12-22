@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Pubblica la release con questo tag (es. mac-v0.6.1). Vuoto: solo la prova."
+        description: "Pubblica la release con questo tag (es. mac-v0.7.0). Vuoto: solo la prova."
         required: false
         default: ""
       os:
@@ -43,7 +43,10 @@ jobs:
           XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
           if [ -z "$XCODE" ]; then echo "No Xcode 26 on this runner"; exit 1; fi
           sudo xcode-select -s "$XCODE"
-          brew install xcodegen && xcodegen generate
+          # Dalla release e non da brew, che sui Mac Intel lo ricompila e ci mette dieci minuti.
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
       # Stessa cache delle schermate iPad: VLCKit pesa quasi 800 MB.
       - uses: actions/cache@v4
         with:
@@ -92,6 +95,9 @@ jobs:
           demo film-vero -SalaDemoRoute player -SalaDemoFile "$PWD/tools/prova.mp4"
           demo film-vero-in-sala -SalaDemoRoute player -SalaDemoAround YES -SalaDemoFile "$PWD/tools/prova.mp4"
           demo film -SalaDemoRoute all
+          demo serie -SalaDemoRoute series
+          demo serie-scheda -SalaDemoRoute show
+          demo episodio-successivo -SalaDemoRoute player -SalaDemoItem s01-2-5 -SalaDemoNext YES
           demo aggiungi -SalaDemoRoute discover
           demo in-arrivo -SalaDemoRoute requests
           demo impostazioni -SalaDemoRoute settings

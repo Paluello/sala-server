@@ -2,10 +2,11 @@ Prima versione di Sala per Mac. Richiede macOS 26 o successivo, su Mac con chip 
 
 ## Novità
 
-- Tutto Sala in una finestra del Mac: la sala 3D, i tuoi film, Aggiungi, In arrivo e Impostazioni.
+- Tutto Sala in una finestra del Mac: la sala 3D, i tuoi film, le serie TV, Aggiungi, In arrivo e Impostazioni.
 - Nella sala ti giri verso le pareti trascinando con il mouse o con due dita sul trackpad, e clicchi una locandina per metterla sullo schermo.
 - Il film si comanda dalla tastiera: spazio per la pausa, frecce per saltare indietro di 10 e avanti di 30 secondi, F per lo schermo intero, Esc per uscire.
 - Il doppio clic sul film apre e chiude lo schermo intero.
+- Le serie hanno la loro scheda, con stagioni, episodi ed episodio successivo, come su iPad.
 - I film si scaricano anche sul Mac, per guardarli senza rete.
 
 ## Bug sistemati

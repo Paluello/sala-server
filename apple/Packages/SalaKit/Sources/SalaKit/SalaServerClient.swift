@@ -38,8 +38,10 @@ public struct ServerHealth: Decodable, Sendable, Equatable {
     }
 }
 
-/// A film from the catalog (TMDB), as search shows it.
+/// A film or a series from the catalog (TMDB), as search shows it.
 public struct CatalogMovie: Codable, Sendable, Equatable, Identifiable, Hashable {
+    /// "movie" or "tv"; older servers send none, and only films.
+    public let kind: String?
     public let tmdbId: Int
     public let title: String
     public let originalTitle: String?
@@ -50,11 +52,13 @@ public struct CatalogMovie: Codable, Sendable, Equatable, Identifiable, Hashable
     /// Search: true when Jellyfin already has it.
     public let inLibrary: Bool?
 
-    public var id: Int { tmdbId }
+    /// A film and a series can share the same TMDB number.
+    public var id: String { "\(kind ?? "movie")-\(tmdbId)" }
+    public var isSeries: Bool { kind == "tv" }
 
-    public init(tmdbId: Int, title: String, originalTitle: String? = nil, year: Int? = nil, overview: String? = nil,
+    public init(kind: String? = "movie", tmdbId: Int, title: String, originalTitle: String? = nil, year: Int? = nil, overview: String? = nil,
                 posterUrl: URL? = nil, backdropUrl: URL? = nil, inLibrary: Bool? = nil) {
-        self.tmdbId = tmdbId; self.title = title; self.originalTitle = originalTitle; self.year = year
+        self.kind = kind; self.tmdbId = tmdbId; self.title = title; self.originalTitle = originalTitle; self.year = year
         self.overview = overview; self.posterUrl = posterUrl; self.backdropUrl = backdropUrl; self.inLibrary = inLibrary
     }
 }
@@ -98,7 +102,106 @@ public struct RequestCopy: Decodable, Sendable, Equatable, Identifiable {
     public let problems: [String]?
 }
 
-/// A film asked to Sala-server, with where it is on its way to Jellyfin.
+/// A series' page on Sala-server: its seasons, what Jellyfin has of each and what is on its way. Needs Sala-server 1.3.
+public struct CatalogSeries: Decodable, Sendable, Equatable {
+    public struct LibraryCopy: Decodable, Sendable, Equatable {
+        public let jellyfinId: String
+        public let name: String
+        public let year: Int?
+    }
+
+    public struct RequestBrief: Decodable, Sendable, Equatable {
+        public let id: Int
+        public let state: String
+        public let progress: Double
+    }
+
+    public struct Season: Decodable, Sendable, Equatable, Identifiable, Hashable {
+        public let season: Int
+        public let name: String
+        public let episodeCount: Int
+        public let airDate: String?
+        public let posterUrl: URL?
+        /// Episodes Jellyfin already has.
+        public let inLibrary: Int
+        public let aired: Bool
+        public let request: RequestBrief?
+
+        public var id: Int { season }
+
+        public static func == (a: Season, b: Season) -> Bool {
+            a.season == b.season && a.inLibrary == b.inLibrary && a.request == b.request
+        }
+        public func hash(into hasher: inout Hasher) { hasher.combine(season) }
+
+        /// The state on the right of the row, in words.
+        public var stateText: String {
+            if let request { return request.state == "needs_pick" ? "Scegli tu la copia" : "In arrivo" }
+            if !aired { return "Non ancora uscita" }
+            if inLibrary >= episodeCount, episodeCount > 0 { return "Ce l'hai" }
+            if inLibrary == 0 { return "\(episodeCount) episodi" }
+            let missing = episodeCount - inLibrary
+            return missing == 1 ? "Ti manca 1 episodio" : "Ti mancano \(missing) episodi"
+        }
+
+        /// Something to ask for: out, not all in Jellyfin, not already on its way.
+        public var canAsk: Bool { aired && request == nil && inLibrary < episodeCount }
+    }
+
+    public let tmdbId: Int
+    public let title: String
+    public let originalTitle: String?
+    public let year: Int?
+    public let overview: String?
+    public let posterUrl: URL?
+    public let backdropUrl: URL?
+    public let genres: [String]?
+    public let inProduction: Bool?
+    public let seasons: [Season]
+    public let inLibrary: LibraryCopy?
+    /// False when Sala-server has no folder for series: it can show them, not fetch them.
+    public let seriesEnabled: Bool
+
+    /// Specials (season 0) last, like the Apple TV app.
+    public var orderedSeasons: [Season] {
+        seasons.filter { $0.season > 0 } + seasons.filter { $0.season == 0 }
+    }
+}
+
+/// One season's episodes on Sala-server, each with where it stands.
+public struct CatalogSeason: Decodable, Sendable, Equatable {
+    public struct Episode: Decodable, Sendable, Equatable, Identifiable {
+        public let episode: Int
+        public let title: String
+        public let airDate: String?
+        public let overview: String?
+        public let stillUrl: URL?
+        public let runtimeMinutes: Int?
+        /// inLibrary, coming, ready, missing (out, not in Jellyfin), notAired.
+        public let state: String
+
+        public var id: Int { episode }
+
+        public var stateText: String {
+            switch state {
+            case "inLibrary", "ready": "Ce l'hai"
+            case "coming", "wanted": "In arrivo"
+            case "notAired": "Non ancora uscito"
+            default: "Da aggiungere"
+            }
+        }
+    }
+
+    public let tmdbId: Int
+    public let title: String
+    public let season: Int
+    public let episodes: [Episode]
+    public let request: CatalogSeries.RequestBrief?
+
+    public var missing: [Int] { episodes.filter { $0.state == "missing" }.map(\.episode) }
+}
+
+/// A film or a season asked to Sala-server, with where it is on its way to Jellyfin.
 public struct DownloadRequest: Decodable, Sendable, Equatable, Identifiable {
     public let id: Int
     public let tmdbId: Int
@@ -114,6 +217,29 @@ public struct DownloadRequest: Decodable, Sendable, Equatable, Identifiable {
     public let sizeBytes: Int64?
     public let replaces: Bool?
     public let copies: [RequestCopy]?
+    /// "movie" or "season" (Sala-server 1.3); nil from older servers, which only know films.
+    public let kind: String?
+    public let season: Int?
+    /// "Stagione 2".
+    public let label: String?
+    public let episodeCount: Int?
+    public let episodesReady: Int?
+    public let episodesMissing: Int?
+    public let canRetry: Bool?
+
+    public var isSeason: Bool { kind == "season" }
+
+    /// "Scissione · Stagione 2" for a season, the title for a film.
+    public var name: String { isSeason ? "\(title) · \(label ?? "Stagione \(season ?? 0)")" : title }
+
+    /// "5 di 10 episodi pronti", or what is missing once it is over.
+    public var episodesText: String? {
+        guard isSeason, let total = episodeCount, total > 0 else { return nil }
+        let ready = episodesReady ?? 0, missing = episodesMissing ?? 0
+        if !isAlive, missing > 0 { return missing == 1 ? "Manca 1 episodio: nessuno lo condivide adesso" : "Mancano \(missing) episodi: nessuno li condivide adesso" }
+        if ready == total { return total == 1 ? "1 episodio pronto" : "\(total) episodi pronti" }
+        return "\(ready) di \(total) episodi pronti"
+    }
 
     public var isAlive: Bool { !["ready", "failed", "cancelled"].contains(state) }
 
@@ -198,6 +324,40 @@ public actor SalaServerClient {
         struct Results: Decodable { let results: [CatalogMovie] }
         let results: Results = try await send("GET", "catalog/trending")
         return results.results
+    }
+
+    /// Films and series that match (Sala-server 1.3); an older server just answers with films.
+    public func searchAll(_ query: String) async throws -> [CatalogMovie] {
+        struct Results: Decodable { let results: [CatalogMovie] }
+        let results: Results = try await send("GET", "catalog/search", query: [URLQueryItem(name: "q", value: query),
+                                                                               URLQueryItem(name: "kind", value: "all")])
+        return results.results
+    }
+
+    /// The series people are watching this week.
+    public func trendingSeries() async throws -> [CatalogMovie] {
+        struct Results: Decodable { let results: [CatalogMovie] }
+        let results: Results = try await send("GET", "catalog/trending", query: [URLQueryItem(name: "kind", value: "tv")])
+        return results.results.filter(\.isSeries)
+    }
+
+    public func series(tmdbId: Int) async throws -> CatalogSeries {
+        try await send("GET", "series/\(tmdbId)")
+    }
+
+    public func season(tmdbId: Int, season: Int) async throws -> CatalogSeason {
+        try await send("GET", "series/\(tmdbId)/seasons/\(season)")
+    }
+
+    /// Asks for a season (only the episodes that are out and not in Jellyfin), or for some of its episodes.
+    /// Without a season, every season with missing episodes. One request per season comes back.
+    public func requestSeries(tmdbId: Int, season: Int? = nil, episodes: [Int]? = nil) async throws -> [DownloadRequest] {
+        struct Created: Decodable { let request: DownloadRequest; let requests: [DownloadRequest]? }
+        var body: [String: Any] = ["tmdbId": tmdbId, "kind": "tv"]
+        if let season { body["season"] = season }
+        if let episodes { body["episodes"] = episodes }
+        let created: Created = try await send("POST", "requests", json: body)
+        return created.requests ?? [created.request]
     }
 
     public func movie(tmdbId: Int) async throws -> CatalogMovieDetail {

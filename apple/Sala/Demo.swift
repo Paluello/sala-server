@@ -48,6 +48,9 @@ enum Demo {
          "message": "Nessuna copia ha l'audio in italiano: scegli tu.", "progress": 0, "replaces": false],
         ["id": 2, "tmdbId": 103, "title": "Fari nella nebbia", "year": 2019, "state": "searching", "group": "coming", "progress": 0, "replaces": false],
         ["id": 1, "tmdbId": 106, "title": "Luci sul porto", "year": 2021, "state": "ready", "group": "ready", "progress": 1, "replaces": false],
+        ["id": 5, "tmdbId": 201, "title": "Il porto di vetro", "year": 2023, "state": "downloading", "group": "coming", "progress": 0.4,
+         "downloadRate": 5_100_000, "peers": 22, "sizeBytes": 9_600_000_000, "replaces": false, "kind": "season", "season": 3,
+         "label": "Stagione 3", "episodeCount": 4, "episodesReady": 1, "episodesMissing": 0, "canRetry": false],
     ]
 
     struct Film {
@@ -119,6 +122,116 @@ enum Demo {
     }
 }
 
+// MARK: - Invented series
+
+extension Demo {
+    struct Show {
+        let id: String, title: String, year: Int, genres: [String], overview: String, continuing: Bool
+        /// Episodes per season.
+        let seasons: [Int]
+        /// Season and episode reached: the ones before are seen, this one is halfway (0 = not started).
+        let reached: (Int, Int, Double)
+    }
+
+    static let shows: [Show] = [
+        Show(id: "s01", title: "Il porto di vetro", year: 2023, genres: ["Dramma", "Mistero"],
+             overview: "In un porto del nord le navi tornano senza equipaggio. Una capitaneria di cinque persone prova a capire cosa succede al largo.",
+             continuing: true, seasons: [8, 8, 6], reached: (2, 5, 0.35)),
+        Show(id: "s02", title: "Linea notturna", year: 2021, genres: ["Thriller"],
+             overview: "Un autobus notturno attraversa la città sempre alla stessa ora. Chi sale non scende mai dove pensa.",
+             continuing: false, seasons: [10, 10], reached: (1, 7, 0)),
+        Show(id: "s03", title: "Casa Albera", year: 2024, genres: ["Commedia"],
+             overview: "Quattro coinquilini e un palazzo che si rifiuta di essere ristrutturato.",
+             continuing: true, seasons: [6], reached: (0, 0, 0)),
+    ]
+
+    static let episodeTitles = ["Bassa marea", "Il faro spento", "Nebbia", "Carico perso", "La cassa", "Il registro", "Correnti",
+                                "Approdo", "Fuori rotta", "Ultima chiamata"]
+
+    static func seen(_ show: Show, _ season: Int, _ episode: Int) -> Bool {
+        (season, episode) < (show.reached.0, show.reached.1)
+    }
+
+    static func episodeJSON(_ show: Show, _ season: Int, _ number: Int, full: Bool) -> [String: Any] {
+        let ticks = Int64(52 * 60) * Ticks.perSecond
+        let halfway = (season, number) == (show.reached.0, show.reached.1) ? show.reached.2 : 0
+        var item: [String: Any] = [
+            "Id": "\(show.id)-\(season)-\(number)", "Name": episodeTitles[(number - 1 + season) % episodeTitles.count], "Type": "Episode",
+            "SeriesId": show.id, "SeriesName": show.title, "SeasonId": "\(show.id)-\(season)", "ParentIndexNumber": season,
+            "IndexNumber": number, "RunTimeTicks": ticks, "SeriesPrimaryImageTag": "demo", "ImageTags": ["Primary": "demo"],
+            "ParentBackdropItemId": show.id, "ParentBackdropImageTags": ["demo"],
+            "Overview": "Episodio \(number) della stagione \(season): la capitaneria segue una traccia che porta più lontano del previsto.",
+            "UserData": ["PlaybackPositionTicks": Int64(Double(ticks) * halfway), "Played": seen(show, season, number),
+                         "LastPlayedDate": halfway > 0 ? "2026-12-20T21:00:00Z" as Any : NSNull() as Any] as [String: Any],
+        ]
+        if full {
+            let streams: [[String: Any]] = [
+                ["Index": 0, "Type": "Video", "Codec": "hevc", "Width": 1920, "Height": 1080],
+                ["Index": 1, "Type": "Audio", "Codec": "eac3", "DisplayTitle": "Italiano EAC3 5.1", "Language": "ita", "Channels": 6],
+                ["Index": 2, "Type": "Subtitle", "Codec": "subrip", "DisplayTitle": "Italiano", "Language": "ita"]]
+            let source: [String: Any] = ["Id": "\(show.id)-\(season)-\(number)-src", "Container": "mkv", "MediaStreams": streams]
+            item["MediaSources"] = [source]
+        }
+        return item
+    }
+
+    static func showJSON(_ show: Show) -> [String: Any] {
+        let total = show.seasons.reduce(0, +)
+        let seenCount = show.seasons.enumerated().reduce(0) { sum, s in
+            sum + (1...s.element).filter { seen(show, s.offset + 1, $0) }.count
+        }
+        return ["Id": show.id, "Name": show.title, "Type": "Series", "ProductionYear": show.year, "Genres": show.genres,
+                "Overview": show.overview, "Status": show.continuing ? "Continuing" : "Ended", "ChildCount": show.seasons.count,
+                "ImageTags": ["Primary": "demo"], "BackdropImageTags": ["demo"],
+                "UserData": ["UnplayedItemCount": total - seenCount, "Played": seenCount == total]]
+    }
+
+    static func episodes(_ show: Show, season: Int?) -> [[String: Any]] {
+        show.seasons.enumerated().flatMap { s, count in
+            (season == nil || season == s + 1) ? (1...count).map { episodeJSON(show, s + 1, $0, full: true) } : []
+        }
+    }
+
+    /// The same series on the pretend Sala-server.
+    static let catalogShows: [(Int, String, Int, String)] = [
+        (201, "Il porto di vetro", 2023, "In un porto del nord le navi tornano senza equipaggio."),
+        (202, "Fari del nord", 2025, "Sei guardiani, sei fari, un inverno senza navi."),
+    ]
+
+    static func catalogShowJSON(_ c: (Int, String, Int, String)) -> [String: Any] {
+        ["kind": "tv", "tmdbId": c.0, "title": c.1, "originalTitle": c.1, "year": c.2, "overview": c.3]
+    }
+
+    static func seriesPage(_ c: (Int, String, Int, String)) -> [String: Any] {
+        let owned = c.0 == 201
+        let seasons: [[String: Any]] = [
+            ["season": 1, "name": "Stagione 1", "episodeCount": 8, "airDate": "2023-03-01", "inLibrary": owned ? 8 : 0, "aired": true, "request": NSNull()],
+            ["season": 2, "name": "Stagione 2", "episodeCount": 8, "airDate": "2024-03-01", "inLibrary": owned ? 8 : 0, "aired": true, "request": NSNull()],
+            ["season": 3, "name": "Stagione 3", "episodeCount": 10, "airDate": "2025-10-01", "inLibrary": owned ? 6 : 0, "aired": true,
+             "request": owned ? (["id": 5, "state": "downloading", "progress": 0.4] as [String: Any]) as Any : NSNull() as Any],
+            ["season": 4, "name": "Stagione 4", "episodeCount": 0, "airDate": NSNull(), "inLibrary": 0, "aired": false, "request": NSNull()],
+        ]
+        var page = catalogShowJSON(c)
+        page["genres"] = ["Dramma", "Mistero"]
+        page["inProduction"] = true
+        page["seriesEnabled"] = true
+        page["seasons"] = seasons
+        page["inLibrary"] = owned ? (["jellyfinId": "s01", "name": c.1, "year": c.2] as [String: Any]) as Any : NSNull() as Any
+        return page
+    }
+
+    static func seasonPage(_ id: Int, _ season: Int) -> [String: Any] {
+        let have = id == 201 ? (season == 3 ? 6 : 8) : 0
+        let count = season == 3 ? 10 : 8
+        let episodes: [[String: Any]] = (1...count).map { n in
+            let state = n <= have ? "inLibrary" : (id == 201 && season == 3 && n <= 8 ? "coming" : (season == 3 && n > 8 ? "notAired" : "missing"))
+            return ["episode": n, "title": episodeTitles[(n - 1 + season) % episodeTitles.count], "airDate": state == "notAired" ? NSNull() as Any : "2025-10-\(String(format: "%02d", n))" as Any,
+                    "overview": "", "stillUrl": NSNull(), "runtimeMinutes": 52, "state": state]
+        }
+        return ["tmdbId": id, "title": catalogShows.first { $0.0 == id }?.1 ?? "", "season": season, "episodes": episodes, "request": NSNull()]
+    }
+}
+
 /// Answers the Jellyfin calls the app makes with the invented library.
 struct DemoTransport: HTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -134,10 +247,17 @@ struct DemoTransport: HTTPTransport {
                         "sources": 3, "setupNeeded": false, "vpn": "ok"] as [String: Any]
             } else if path.hasSuffix("/catalog/search") {
                 let term = (q("q") ?? "").lowercased()
-                let found: [[String: Any]] = Demo.catalog.filter { term.isEmpty || $0.1.lowercased().contains(String(term.prefix(3))) }.map(Demo.catalogJSON)
+                func hit(_ title: String) -> Bool { term.isEmpty || title.lowercased().contains(String(term.prefix(3))) }
+                var found: [[String: Any]] = Demo.catalog.filter { hit($0.1) }.map(Demo.catalogJSON)
+                if q("kind") == "all" { found += Demo.catalogShows.filter { hit($0.1) }.map(Demo.catalogShowJSON) }
                 body = ["results": found] as [String: Any]
             } else if path.hasSuffix("/catalog/trending") {
-                body = ["results": Demo.catalog.map(Demo.catalogJSON)] as [String: Any]
+                body = ["results": q("kind") == "tv" ? Demo.catalogShows.map(Demo.catalogShowJSON) : Demo.catalog.map(Demo.catalogJSON)] as [String: Any]
+            } else if path.contains("/series/"), path.contains("/seasons/"), let n = Int(url.lastPathComponent),
+                      let id = Int(url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent) {
+                body = Demo.seasonPage(id, n)
+            } else if path.contains("/series/"), let id = Int(url.lastPathComponent), let c = Demo.catalogShows.first(where: { $0.0 == id }) {
+                body = Demo.seriesPage(c)
             } else if path.contains("/movies/"), let id = Int(url.lastPathComponent), let c = Demo.catalog.first(where: { $0.0 == id }) {
                 var movie = Demo.catalogJSON(c)
                 movie["runtimeMinutes"] = 112
@@ -146,7 +266,7 @@ struct DemoTransport: HTTPTransport {
                 if c.4 { movie["inLibrary"] = copy } else { movie["inLibrary"] = NSNull() }
                 body = movie
             } else if path.hasSuffix("/requests") {
-                let created: [String: Any] = ["created": true, "request": Demo.requests[0]]
+                let created: [String: Any] = ["created": true, "request": Demo.requests[0], "requests": [Demo.requests.last!]]
                 let list: [String: Any] = ["requests": Demo.requests]
                 body = request.httpMethod == "POST" ? created : list
             } else if let id = Int(url.lastPathComponent), var r = Demo.requests.first(where: { $0["id"] as? Int == id }) {
@@ -162,8 +282,34 @@ struct DemoTransport: HTTPTransport {
                 body = r
             }
         } else if path.hasSuffix("/Items/Resume") {
-            let items = Demo.films.filter { $0.resume > 0 }.map { Demo.movieJSON($0, full: false) }
+            var items = Demo.films.filter { $0.resume > 0 }.map { Demo.movieJSON($0, full: false) }
+            if q("IncludeItemTypes")?.contains("Episode") == true {
+                items.insert(Demo.episodeJSON(Demo.shows[0], 2, 5, full: false), at: 1)
+            }
             body = ["Items": items, "TotalRecordCount": items.count]
+        } else if path.hasSuffix("/Shows/NextUp") {
+            let items = [Demo.episodeJSON(Demo.shows[1], 1, 7, full: false)]
+            body = ["Items": items, "TotalRecordCount": items.count]
+        } else if path.hasSuffix("/Seasons"), let show = Demo.shows.first(where: { path.contains("/Shows/\($0.id)/") }) {
+            let items: [[String: Any]] = show.seasons.enumerated().map { i, count in
+                ["Id": "\(show.id)-\(i + 1)", "Name": "Stagione \(i + 1)", "Type": "Season", "IndexNumber": i + 1, "ChildCount": count,
+                 "SeriesId": show.id, "SeriesName": show.title]
+            }
+            body = ["Items": items, "TotalRecordCount": items.count]
+        } else if path.hasSuffix("/Episodes"), let show = Demo.shows.first(where: { path.contains("/Shows/\($0.id)/") }) {
+            let season = q("seasonId").flatMap { $0.split(separator: "-").last.flatMap { Int($0) } }
+            let items = Demo.episodes(show, season: season)
+            body = ["Items": items, "TotalRecordCount": items.count]
+        } else if path.hasSuffix("/Items"), q("IncludeItemTypes") == "Series" {
+            var shows = Demo.shows
+            if let search = q("SearchTerm")?.lowercased(), !search.isEmpty { shows = shows.filter { $0.title.lowercased().contains(search) } }
+            if q("IsPlayed") == "false" { shows = shows.filter { $0.id != "s03" } }
+            body = ["Items": shows.map(Demo.showJSON), "TotalRecordCount": shows.count]
+        } else if let show = Demo.shows.first(where: { path.hasSuffix("/Items/\($0.id)") }) {
+            body = Demo.showJSON(show)
+        } else if let show = Demo.shows.first(where: { path.contains("/Items/\($0.id)-") }) {
+            let parts = url.lastPathComponent.split(separator: "-").compactMap { Int($0) }
+            body = Demo.episodeJSON(show, parts.first ?? 1, parts.last ?? 1, full: true)
         } else if path.hasSuffix("/Items/Latest") {
             body = ["f03", "f15", "f08", "f06", "f09", "f11", "f04"].compactMap { id in Demo.films.first { $0.id == id } }.map { Demo.movieJSON($0, full: false) }
         } else if path.hasSuffix("/Items") {
@@ -203,8 +349,16 @@ struct DemoArt: View {
 }
 
 extension Demo {
+    /// The invented series borrow the pictures of invented films that look the part.
+    static let seriesArt = ["il-porto-di-vetro": "luci-sul-porto", "linea-notturna": "ultimo-treno-per-nord",
+                            "casa-albera": "il-giardino-d-inverno", "fari-del-nord": "fari-nella-nebbia"]
+
     static func picture(_ title: String, wide: Bool) -> UIImage? {
-        let slug = title.lowercased().split { !$0.isASCII || !$0.isLetter }.joined(separator: "-")
+        var slug = title.lowercased().split { !$0.isASCII || !$0.isLetter }.joined(separator: "-")
+        if let borrowed = seriesArt[slug] {
+            // The borrowed posters carry the film's title: a series uses the wide picture, cut to the poster's shape.
+            return UIImage(named: "demo-\(borrowed)-wide.jpg")
+        }
         return UIImage(named: "demo-\(slug)-\(wide ? "wide" : "poster").jpg")
     }
 }

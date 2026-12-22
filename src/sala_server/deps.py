@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Query, Request
@@ -15,6 +16,8 @@ from sala_server.services import Services
 from sala_server.worker import Worker
 
 bearer = HTTPBearer(auto_error=False)
+# Not at every request: each write waits for the others, and a page asks for many things at once.
+LAST_SEEN_EVERY = timedelta(minutes=5)
 
 
 def api_error(status: int, code: str, message: str) -> HTTPException:
@@ -65,8 +68,10 @@ async def _user_from_token(services: Services, session: AsyncSession, token: str
     user = await session.get(User, user_id)
     if user is None:
         raise api_error(401, "invalid_token", "La sessione è scaduta, accedi di nuovo")
-    user.last_seen = utcnow()
-    await session.commit()
+    now = utcnow()
+    if now - user.last_seen > LAST_SEEN_EVERY:
+        user.last_seen = now
+        await session.commit()
     return user
 
 

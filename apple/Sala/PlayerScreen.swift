@@ -442,11 +442,12 @@ struct VLCVideoView: UIViewRepresentable {
 
 /// The panels that open from the bar under the timeline, one per subject, like Prime Video.
 enum PlayerPanel: String, Identifiable {
-    case audio, subtitles, quality, speed
+    case audio, subtitles, quality, speed, episodes
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .episodes: "Episodi"
         case .audio: "Audio"
         case .subtitles: "Sottotitoli"
         case .quality: "Qualità"
@@ -471,6 +472,11 @@ struct PlayerScreen: View {
     @State private var around = false
     @State private var picture: UIImage?
     @State private var closing = false
+    /// Series: the episodes of this season, and the one that plays after this.
+    @State private var seasonEpisodes: [Movie] = []
+    @State private var nextEpisode: Movie?
+    /// "Episodio successivo" was put away for this episode: the player closes at the end as for a film.
+    @State private var nextDismissed = false
 
     init(request: PlaybackRequest, client: JellyfinClient) {
         self.request = request
@@ -534,6 +540,10 @@ struct PlayerScreen: View {
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .padding(.bottom, height == .compact ? 110 : 170)
             }
+            // iPhone on its side has no room beside the controls: there the card waits for them to hide.
+            if let nextEpisode, inCredits, !nextDismissed, !closing, panel == nil, !(showControls && height == .compact) {
+                nextCard(nextEpisode).transition(.opacity)
+            }
             if let panel {
                 panelView(panel)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -557,6 +567,7 @@ struct PlayerScreen: View {
             openHall()
             controller.start()
             if Demo.isOn { panel = Demo.value(after: "-SalaDemoPanel").flatMap(PlayerPanel.init) } else { scheduleHide() }
+            if Demo.arguments.contains("-SalaDemoNext"), height == .compact { showControls = false }
         }
         .task {
             picture = await model.picture(of: request.movie)
@@ -564,7 +575,95 @@ struct PlayerScreen: View {
         }
         .onChange(of: controller.started) { runHall() }
         .onChange(of: phase) { if phase == .background { hall?.isRunning = false } else { runHall() } }
-        .onChange(of: controller.ended) { _, ended in if ended { close() } }
+        .onChange(of: controller.ended) { _, ended in
+            guard ended else { return }
+            if let nextEpisode, !nextDismissed { play(nextEpisode) } else { close() }
+        }
+        .task { await loadEpisodes() }
+        // Screenshots: the iPhone turns after the player opens, so the controls step aside once it is on its side.
+        .onChange(of: height) { if Demo.arguments.contains("-SalaDemoNext"), height == .compact { showControls = false } }
+    }
+
+    // MARK: - Series
+
+    private func loadEpisodes() async {
+        let episode = request.movie
+        guard episode.isEpisode, let seriesId = episode.seriesId, let client = model.client, let session = model.session else { return }
+        guard let all = try? await client.episodes(userId: session.userId, seriesId: seriesId) else {
+            // Offline: only the episodes kept on the device can follow.
+            let kept = Downloads.shared.ready.map(\.movieNow).filter { $0.seriesId == seriesId }
+                .sorted { ($0.parentIndexNumber ?? 0, $0.indexNumber ?? 0) < ($1.parentIndexNumber ?? 0, $1.indexNumber ?? 0) }
+            seasonEpisodes = kept.filter { $0.parentIndexNumber == episode.parentIndexNumber }
+            nextEpisode = JellyfinClient.next(after: episode, in: kept)
+            return
+        }
+        seasonEpisodes = all.filter { $0.parentIndexNumber == episode.parentIndexNumber }
+        nextEpisode = JellyfinClient.next(after: episode, in: all)
+    }
+
+    /// The credits are rolling: the last 40 seconds, or the last 3% of a long episode.
+    private var inCredits: Bool {
+        guard controller.length > 120, controller.started else { return Demo.arguments.contains("-SalaDemoNext") }
+        let left = controller.length - controller.time
+        return left > 0 && left < max(40, controller.length * 0.03)
+    }
+
+    /// Netflix, Disney+ and Prime show the next episode over the credits with a countdown: so does Sala.
+    private func nextCard(_ episode: Movie) -> some View {
+        let left = max(0, Int((controller.length - controller.time).rounded(.up)))
+        let countdown = min(10, left)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Episodio successivo").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+            Text([episode.episodeCode, episode.name].compactMap { $0 }.joined(separator: " · "))
+                .font(.headline)
+                .lineLimit(2)
+            HStack(spacing: 10) {
+                Button { play(episode) } label: {
+                    Label(controller.started && left <= 10 ? "Guarda fra \(countdown) s" : "Guarda ora", systemImage: "play.fill")
+                }
+                .buttonStyle(.main)
+                Button("Titoli di coda") { withAnimation(.easeOut(duration: 0.2)) { nextDismissed = true } }
+                    .buttonStyle(.alt)
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: 380, alignment: .leading)
+        .background(.regularMaterial, in: .rect(cornerRadius: 26))
+        .environment(\.colorScheme, .dark)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .padding(.trailing, 28)
+        .padding(.bottom, height == .compact ? 28 : 150)
+        .onChange(of: left) { _, now in if now <= 0, controller.started, !nextDismissed { play(episode) } }
+    }
+
+    @ViewBuilder private var episodesPanel: some View {
+        ForEach(seasonEpisodes) { episode in
+            row([episode.episodeCode, episode.name].compactMap { $0 }.joined(separator: " · "),
+                detail: episode.isWatched ? "Visto" : (episode.canResume ? Format.remaining(episode) : nil),
+                selected: episode.id == request.movie.id) {
+                if episode.id != request.movie.id { play(episode) }
+            }
+        }
+        if seasonEpisodes.isEmpty { note("Gli episodi della stagione compaiono appena Jellyfin risponde.") }
+    }
+
+    /// Goes straight to another episode, without walking back to the hall in between.
+    private func play(_ episode: Movie) {
+        guard !closing else { return }
+        hideTask?.cancel()
+        closing = true
+        controller.surface.alpha = 0
+        controller.close()
+        Task {
+            if let next = try? await model.playback(of: episode, fromStart: false) {
+                model.present(next, animated: false)
+                model.playerClosed()
+            } else {
+                model.leftFrom = around ? .theatre : .full
+                model.present(nil, animated: hall == nil)
+                model.playerClosed()
+            }
+        }
     }
 
     // MARK: - The hall around the film
@@ -616,7 +715,7 @@ struct PlayerScreen: View {
                             .glassEffect(.regular.interactive(), in: .circle)
                     }
                     .accessibilityLabel("Chiudi")
-                    Text(request.movie.title).font(.headline).lineLimit(1)
+                    Text(request.movie.fullTitle).font(.headline).lineLimit(1)
                     Spacer()
                     if hall != nil {
                         Button { setAround(!around) } label: {
@@ -667,7 +766,6 @@ struct PlayerScreen: View {
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 16)
-            .padding(.top, AppModel.titleBar)
         }
         .foregroundStyle(.white)
         .buttonStyle(.plain)
@@ -687,6 +785,7 @@ struct PlayerScreen: View {
             barButton(.subtitles, "Sottotitoli", controller.currentSubtitle >= 0 ? "captions.bubble.fill" : "captions.bubble")
             if !request.isLocal { barButton(.quality, controller.quality == .original ? "Qualità" : controller.quality.label, "dial.medium") }
             barButton(.speed, controller.rate == 1 ? "Velocità" : Self.rateText(controller.rate), "gauge.with.dots.needle.67percent")
+            if request.movie.isEpisode { barButton(.episodes, "Episodi", "rectangle.stack") }
             Spacer(minLength: 0)
             if !around {
                 Button { controller.setFill(!controller.fillScreen); scheduleHide() } label: {
@@ -738,6 +837,7 @@ struct PlayerScreen: View {
                         case .subtitles: subtitlesPanel
                         case .quality: qualityPanel
                         case .speed: speedPanel
+                        case .episodes: episodesPanel
                         }
                     }
                 }

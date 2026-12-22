@@ -19,9 +19,20 @@ struct SettingsView: View {
                             .symbolRenderingMode(.hierarchical)
                             .foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(model.session?.userName ?? "Account").font(.title3.weight(.medium))
+                            Text(model.homeSession?.userName ?? "Account").font(.title3.weight(.medium))
                             Text("Account Jellyfin").font(.subheadline).foregroundStyle(.secondary)
                         }
+                    }
+                }
+            }
+            Section {
+                NavigationLink {
+                    ConnectionView()
+                } label: {
+                    LabeledContent {
+                        Text(model.link.text)
+                    } label: {
+                        SettingsLabel("Connessione", icon: "network", color: .indigo)
                     }
                 }
             }
@@ -73,7 +84,7 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Impostazioni")
-        .task(id: model.salaServer?.baseURL) {
+        .task(id: "\(model.salaServer?.baseURL.absoluteString ?? "")\(model.link.state)") {
             guard let client = model.serverClient else { return }
             state = .checking
             if let health = try? await client.health() {
@@ -138,8 +149,8 @@ struct AccountView: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Utente", value: model.session?.userName ?? "-")
-                LabeledContent("Server", value: model.session?.baseURL.absoluteString ?? "-")
+                LabeledContent("Utente", value: model.homeSession?.userName ?? "-")
+                LabeledContent("Server", value: model.homeSession.map { $0.baseURL.isStandIn ? "Tramite Sala-server" : $0.baseURL.absoluteString } ?? "-")
             }
             Section {
                 Button("Esci", role: .destructive) { leaving = true }
@@ -162,7 +173,7 @@ struct ServerView: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Indirizzo", value: model.salaServer?.baseURL.absoluteString ?? "-")
+                LabeledContent("Indirizzo", value: model.salaServer.map { $0.baseURL.isStandIn ? "Abbinato con il codice" : $0.baseURL.absoluteString } ?? "-")
                 LabeledContent("Stato", value: state.long)
             } footer: {
                 Text("Sala-server trova i film nuovi, li scarica da chi li condivide e li sistema in Jellyfin. Lingue, fonti e VPN si cambiano dalla sua pagina web.")

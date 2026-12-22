@@ -460,6 +460,7 @@ struct PlayerScreen: View {
     @State private var hall: Hall?
     @State private var around = false
     @State private var picture: UIImage?
+    @State private var showsNotice = true
     @State private var closing = false
     /// Series: the episodes of this season, and the one that plays after this.
     @State private var seasonEpisodes: [Movie] = []
@@ -525,6 +526,24 @@ struct PlayerScreen: View {
                 .background(.regularMaterial, in: .rect(cornerRadius: 26))
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .padding(.bottom, height == .compact ? 110 : 170)
+            }
+            if let notice = request.notice, showsNotice, !closing {
+                Text(notice)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .background(.regularMaterial, in: .rect(cornerRadius: 22))
+                    .frame(maxWidth: 460)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, height == .compact ? 64 : 96)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                    .task {
+                        AccessibilityNotification.Announcement(notice).post()
+                        guard !Demo.isOn else { return }
+                        try? await Task.sleep(for: .seconds(8))
+                        withAnimation { showsNotice = false }
+                    }
             }
             // iPhone on its side has no room beside the controls: there the card waits for them to hide.
             if let nextEpisode, inCredits, !nextDismissed, !closing, panel == nil, !(showControls && height == .compact) {
@@ -883,9 +902,11 @@ struct PlayerScreen: View {
         ForEach(StreamQuality.allCases, id: \.self) { quality in
             row(quality.label, detail: quality.detail, selected: quality == controller.quality) {
                 controller.setQuality(quality)
-                model.quality = quality
+                // Away from home it is a choice for this film: at home the usual one comes back.
+                if !request.isAway { model.quality = quality }
             }
         }
+        if request.isAway { note("Sei fuori casa: questa scelta vale solo per questo film.") }
         note("Originale è la migliore, ma serve una connessione veloce. Le altre fanno convertire il film a Jellyfin mentre lo guardi: utili fuori casa o se si blocca.")
     }
 

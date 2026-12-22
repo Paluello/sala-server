@@ -189,6 +189,8 @@ jobs:
             phone iphone-in-arrivo -SalaDemoRoute requests
             phone iphone-impostazioni -SalaDemoRoute settings
             phone iphone-accesso -SalaDemoRoute login
+            phone iphone-connessione -SalaDemoRoute connection -SalaDemoAway
+            phone iphone-abbina -SalaDemoRoute pair
           } > iphone.log 2>&1 &
           pad scarto -SalaDemoRoute home
           pad home-verticale -SalaDemoRoute home
@@ -211,6 +213,9 @@ jobs:
           pad in-arrivo -SalaDemoRoute requests
           pad impostazioni -SalaDemoRoute settings
           pad accesso -SalaDemoRoute login
+          pad connessione -SalaDemoRoute connection -SalaDemoAway
+          pad abbina -SalaDemoRoute pair
+          pad player-fuori-casa -SalaDemoRoute player -SalaDemoAway
           pad aggiungi-ricerca -SalaDemoRoute discover -SalaDemoSearch faro
           wait
           rm -f docs/screens/scarto.png docs/screens/scarto-iphone.png docs/screens/scheda-nuovo.png

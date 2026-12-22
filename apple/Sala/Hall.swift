@@ -293,7 +293,7 @@ final class Hall: NSObject, MTKViewDelegate {
     private static func framing(_ place: Place, aspect a: Float) -> (width: Float, x: Float, y: Float) {
         let fit = min(1, 16 / 9 / a), wide = a > 1
         switch place {
-        case .film: return wide ? (0.54, -0.4, 0.12) : (1.02, 0, 0.52)
+        case .film: return wide ? (0.54, -0.4, 0.12) : (0.95, 0, 0.42)
         case .theatre: return wide ? (0.74 * fit, 0, 0.17) : (0.96, 0, 0.12)
         case .full: return (fit, 0, 0)
         default: return wide ? (min(0.6, 0.65 * fit), 0, 0.29) : (0.95, 0, 0.4)

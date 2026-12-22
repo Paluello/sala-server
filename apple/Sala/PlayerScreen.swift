@@ -18,7 +18,7 @@ enum SubtitleSize: String, CaseIterable {
         case .small: "Piccoli"
         case .normal: "Normali"
         case .large: "Grandi"
-        case .huge: "Molto grandi"
+        case .huge: "Enormi"
         }
     }
 
@@ -373,8 +373,9 @@ struct PlayerScreen: View {
                     if let hall { HallView(hall: hall, video: controller.surface).accessibilityHidden(true) }
                 } else {
                     // Until the first frame arrives, the film's picture keeps its place.
-                    if let picture { Image(uiImage: picture).resizable().scaledToFit() }
-                    VLCVideoView(controller: controller)
+                    Color.black
+                        .overlay { if let picture { Image(uiImage: picture).resizable().scaledToFit() } }
+                        .overlay { VLCVideoView(controller: controller) }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

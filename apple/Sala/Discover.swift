@@ -247,7 +247,7 @@ struct ServerConnectView: View {
                 .foregroundStyle(Theme.secondaryText)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Indirizzo di Sala-server").font(.sala(.subheadline, .medium)).foregroundStyle(Theme.secondaryText)
-                TextField("Indirizzo", text: $address, prompt: Text("http://192.168.1.10:8585"))
+                TextField("Indirizzo", text: $address, prompt: Text(verbatim: "http://192.168.1.10:8585"))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)

@@ -4,12 +4,11 @@ import SwiftUI
 import UIKit
 
 /// Demo mode for screenshots: `-SalaDemo` opens the app with an invented library and no server.
-/// `-SalaDemoRoute home|all|movie|settings|login` picks the screen, `-SalaDemoWall left|right` a wall of the hall, `-SalaDemoLandscape` turns the iPad.
+/// `-SalaDemoRoute home|all|movie|settings|login` picks the screen, `-SalaDemoWall left|right` a wall of the hall.
 enum Demo {
     static let arguments = ProcessInfo.processInfo.arguments
     static let isOn = arguments.contains("-SalaDemo")
     static var route: String { value(after: "-SalaDemoRoute") ?? "home" }
-    static var landscape: Bool { arguments.contains("-SalaDemoLandscape") }
 
     static func value(after flag: String) -> String? {
         guard let i = arguments.firstIndex(of: flag), i + 1 < arguments.count else { return nil }
@@ -193,7 +192,7 @@ struct DemoArt: View {
         } else {
             LinearGradient(colors: [Color(red: 0.32, green: 0.12, blue: 0.14), Color(red: 0.09, green: 0.04, blue: 0.05)], startPoint: .top, endPoint: .bottom)
                 .overlay {
-                    Text(title).font(.title(24)).multilineTextAlignment(.center).foregroundStyle(Theme.ink).padding(10).minimumScaleFactor(0.5)
+                    Text(title).font(.title(20)).multilineTextAlignment(.center).foregroundStyle(Theme.ink).padding(10).minimumScaleFactor(0.5)
                 }
         }
     }
@@ -203,14 +202,5 @@ extension Demo {
     static func picture(_ title: String, wide: Bool) -> UIImage? {
         let slug = title.lowercased().split { !$0.isASCII || !$0.isLetter }.joined(separator: "-")
         return UIImage(named: "demo-\(slug)-\(wide ? "wide" : "poster").jpg")
-    }
-}
-
-extension AppModel {
-    @MainActor static func applyDemoOrientation() {
-        guard Demo.isOn, Demo.landscape else { return }
-        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-            if UIDevice.current.userInterfaceIdiom == .pad { scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in } }
-        }
     }
 }

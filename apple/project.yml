@@ -63,3 +63,26 @@ targets:
         Release:
           # The invented artwork is only for screenshots.
           EXCLUDED_SOURCE_FILE_NAMES: "demo-*"
+  # Only for the screenshots: turns the simulator, which simctl cannot do.
+  Gira:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources: [Gira]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.paluello.sala.gira
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+schemes:
+  Sala:
+    build:
+      targets:
+        Sala: all
+  Gira:
+    build:
+      targets:
+        Gira: [test]
+    test:
+      targets: [Gira]

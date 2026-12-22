@@ -22,7 +22,6 @@ struct SalaApp: App {
                 .tint(model.light)
                 .font(.sala(.body))
                 .foregroundStyle(Theme.ink)
-                .task { AppModel.applyDemoOrientation() }
         }
     }
 }

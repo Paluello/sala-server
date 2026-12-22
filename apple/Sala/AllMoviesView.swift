@@ -172,5 +172,5 @@ enum PosterGrid {
                           : Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3)
     }
     static func gap(_ width: UserInterfaceSizeClass?) -> CGFloat { width == .regular ? 18 : 10 }
-    static func margin(_ width: UserInterfaceSizeClass?) -> CGFloat { width == .regular ? 28 : 16 }
+    static func margin(_ width: UserInterfaceSizeClass?) -> CGFloat { width == .regular ? 20 : 16 }
 }

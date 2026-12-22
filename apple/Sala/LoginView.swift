@@ -26,7 +26,7 @@ struct LoginView: View {
 
                 VStack(alignment: .leading, spacing: 16) {
                     labeled("Indirizzo del server") {
-                        TextField("Indirizzo del server", text: $address, prompt: Text("http://192.168.1.10:8096"))
+                        TextField("Indirizzo del server", text: $address, prompt: Text(verbatim: "http://192.168.1.10:8096"))
                             .textContentType(.URL)
                             .keyboardType(.URL)
                             .focused($focus, equals: .address)

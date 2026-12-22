@@ -156,7 +156,8 @@ enum HallPlan {
             }
         }
         for (r, nz) in [(0, Float(-1)), (rings.count - 1, Float(1))] {
-            let center = SIMD3<Float>(0, 0.5, rings[r].z), normal = SIMD3<Float>(0, 0, nz)
+            let center = SIMD3<Float>(0, 0, rings[r].z)   // on the bottom edge, or the fan leaves a hole there
+            let normal = SIMD3<Float>(0, 0, nz)
             for i in 0..<(n - 1) { m.add(center, normal); m.add(point(r, i).0, normal); m.add(point(r, i + 1).0, normal) }
         }
         return m

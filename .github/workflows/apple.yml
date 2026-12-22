@@ -163,31 +163,41 @@ jobs:
             xcrun simctl launch "$device" me.paluello.sala -SalaDemo "$@"
             sleep 9
             xcrun simctl io "$device" screenshot "docs/screens/$name.png"
+            if { [ "$device" = "$IPAD" ] && [ -n "$landscape" ]; } || [ "$name" = iphone-player ]; then
+              sips -r 270 "docs/screens/$name.png" > /dev/null
+            fi
           }
+          turn() {
+            xcodebuild test -project Sala.xcodeproj -scheme Gira -destination "id=$IPAD" \
+              -derivedDataPath build-gira > gira.log 2>&1 || { grep -E "error|failed" gira.log | sort -u | head -20; return 1; }
+          }
+          landscape=""
           pad() { shot "$IPAD" "$@"; }
           phone() { shot "$IPHONE" "$@"; }
           # La prima apertura è lenta: scalda il simulatore senza tenere la schermata.
-          pad scarto -SalaDemoRoute home -SalaDemoLandscape
+          pad scarto -SalaDemoRoute home
           phone scarto -SalaDemoRoute home
-          pad home -SalaDemoRoute home -SalaDemoLandscape
-          pad parete-sinistra -SalaDemoWall left -SalaDemoLandscape
-          pad parete-destra -SalaDemoWall right -SalaDemoLandscape
-          pad scheda -SalaDemoRoute movie -SalaDemoLandscape
-          pad in-sala -SalaDemoRoute player -SalaDemoAround -SalaDemoLandscape
-          pad player -SalaDemoRoute player -SalaDemoPanel subtitles -SalaDemoLandscape
-          pad tutti -SalaDemoRoute all -SalaDemoLandscape
-          pad aggiungi -SalaDemoRoute discover -SalaDemoLandscape
-          pad in-arrivo -SalaDemoRoute requests -SalaDemoLandscape
-          pad impostazioni -SalaDemoRoute settings -SalaDemoLandscape
-          pad accesso -SalaDemoRoute login -SalaDemoLandscape
           pad home-verticale -SalaDemoRoute home
           pad scheda-verticale -SalaDemoRoute movie
           pad parete-verticale -SalaDemoWall left
+          # simctl non sa girare l'iPad: lo fa un piccolo test, poi le immagini si raddrizzano.
+          if turn; then landscape=1; fi
+          pad home -SalaDemoRoute home
+          pad parete-sinistra -SalaDemoWall left
+          pad parete-destra -SalaDemoWall right
+          pad scheda -SalaDemoRoute movie
+          pad in-sala -SalaDemoRoute player -SalaDemoAround
+          pad player -SalaDemoRoute player -SalaDemoPanel subtitles
+          pad tutti -SalaDemoRoute all
+          pad aggiungi -SalaDemoRoute discover
+          pad in-arrivo -SalaDemoRoute requests
+          pad impostazioni -SalaDemoRoute settings
+          pad accesso -SalaDemoRoute login
           phone iphone-home -SalaDemoRoute home
           phone iphone-scheda -SalaDemoRoute movie
           phone iphone-player -SalaDemoRoute player
           phone iphone-tutti -SalaDemoRoute all
-          pad aggiungi-ricerca -SalaDemoRoute discover -SalaDemoSearch faro -SalaDemoLandscape
+          pad aggiungi-ricerca -SalaDemoRoute discover -SalaDemoSearch faro
           phone iphone-aggiungi -SalaDemoRoute discover
           phone iphone-in-arrivo -SalaDemoRoute requests
           phone iphone-impostazioni -SalaDemoRoute settings

@@ -256,18 +256,18 @@ struct LightSpill: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 560, height: 560)
+                    .frame(width: 560, height: 680)
                     .blur(radius: 60, opaque: true)
-                    .mask(RadialGradient(colors: [.black, .clear], center: UnitPoint(x: 0.5, y: 0.36), startRadius: 40, endRadius: 280))
+                    .mask(RadialGradient(colors: [.black, .clear], center: UnitPoint(x: 0.5, y: 0.47), startRadius: 40, endRadius: 280))
                     .opacity(0.62)
                     .id(ObjectIdentifier(image))
                     .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 560)
+        .frame(height: 680)
         .animation(.easeInOut(duration: 0.5), value: image)
-        .offset(y: -90)
+        .offset(y: -210)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

@@ -29,21 +29,22 @@ jobs:
           K=$(find pacchetti -type d -path '*macos-arm64_x86_64/VLCKit.framework' | head -1)
           if [ -z "$K" ]; then echo "manca VLCKit"; exit 1; fi
           F=$PWD/$(dirname "$K"); otool -D "$K/Versions/A/VLCKit" | tail -1
-          mkdir -p prova && cp -R "$F/VLCKit.framework" prova/
-          swiftc -swift-version 5 -o prova/provavlc tools/vlc/main.swift Sala/MacSupport.swift -F prova -framework VLCKit \
+          mkdir -p prova/MacOS prova/Frameworks && cp -R "$F/VLCKit.framework" prova/Frameworks/
+          swiftc -swift-version 5 -o prova/MacOS/provavlc tools/vlc/main.swift Sala/MacSupport.swift -F prova/Frameworks -framework VLCKit \
             -Xlinker -rpath -Xlinker "@loader_path" -Xlinker -rpath -Xlinker "@loader_path/.."
           swiftc -o finestre tools/windows.swift
           system_profiler SPDisplaysDataType | head -30
           D=docs/screens/vlc-${{ matrix.os }}; mkdir -p "$D"
           for modo in normale sala; do
             echo "=== $modo"
-            ./prova/provavlc $modo "$PWD/tools/prova.mp4" > $modo.log 2>&1 &
+            ./prova/MacOS/provavlc $modo "$PWD/tools/prova.mp4" > $modo.log 2>&1 &
             P=$!; sleep 10
             ./finestre $P | tee f.txt
             screencapture -x "$D/$modo-schermo.png" || true
             screencapture -x -o -l"$(grep 'livello 0 ' f.txt | head -1 | cut -d' ' -f1)" "$D/$modo-finestra.png" || true
             cp /tmp/fotogramma-$modo.png "$D/" || true
             kill $P || true
+            head -c 3000 $modo.log; echo; echo ---
             grep -iE "OpenGL|vout|display|alfa|tempo|error|opengl|chroma|decoder" $modo.log | cut -c1-260 | head -90
           done
           git config user.name "github-actions[bot]"

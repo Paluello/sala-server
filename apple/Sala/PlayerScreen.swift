@@ -128,6 +128,8 @@ final class VLCController {
         media.addOption(":network-caching=3000")
         // 64 MB ahead instead of 16: +30 is often already here, and a network that drops for a while is not noticed.
         if !request.isLocal, !quality.isConverted { media.addOption(":prefetch-buffer-size=65536") }
+        // Not VLC's TS reader: with subtitles beside the film it runs to the end by itself, see `isTransportStream`.
+        if !quality.isConverted, request.source.isTransportStream { media.addOption(":demux=avformat") }
         media.addOption(":freetype-rel-fontsize=\(subtitleSize.vlcValue)")
         if seconds > 0 { media.addOption(":start-time=\(Int(seconds))") }
         player.media = media

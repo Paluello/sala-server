@@ -36,6 +36,23 @@ final class SavedFilmTests: XCTestCase {
         XCTAssertTrue(copy.embeddedSubtitles.isEmpty)
     }
 
+    func testTheLighterCopyIsReadAsATransportStream() {
+        XCTAssertTrue(source.converted(audio: 1).isTransportStream)
+        XCTAssertTrue(MediaSource(id: "s", container: "mpegts", mediaStreams: nil).isTransportStream)
+        XCTAssertFalse(source.isTransportStream)
+        XCTAssertFalse(MediaSource(id: "s", container: nil, mediaStreams: nil).isTransportStream)
+    }
+
+    func testASavedEpisodeStaysInItsSeries() {
+        let episode = Movie(id: "e1", name: "Uno", runTimeTicks: 3000 * Ticks.perSecond, type: "Episode", seriesId: "s1",
+                            seriesName: "Serie", seasonId: "t1", parentIndexNumber: 1, indexNumber: 4)
+        let now = SavedFilm(movie: episode, source: source, quality: .low).movieNow
+        XCTAssertTrue(now.isEpisode)
+        XCTAssertEqual(now.seriesId, "s1")
+        XCTAssertEqual(now.episodeCode, "S1 E4")
+        XCTAssertEqual(now.mediaSources?.count, 1)
+    }
+
     func testPositionSurvivesTheDiskAndMarksTheEnd() throws {
         var saved = film()
         saved.position = 1200

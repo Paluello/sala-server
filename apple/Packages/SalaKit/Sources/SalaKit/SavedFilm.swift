@@ -33,12 +33,9 @@ public struct SavedFilm: Codable, Sendable, Identifiable, Equatable {
     /// The film with the position of this device in place of the one it had when it was saved.
     public var movieNow: Movie {
         let done = movie.durationSeconds > 0 && position >= movie.durationSeconds * 0.95
-        return Movie(id: movie.id, name: movie.name, originalTitle: movie.originalTitle, productionYear: movie.productionYear,
-                     runTimeTicks: movie.runTimeTicks, overview: movie.overview, genres: movie.genres, officialRating: movie.officialRating,
-                     communityRating: movie.communityRating, imageTags: movie.imageTags, backdropImageTags: movie.backdropImageTags,
-                     userData: UserData(playbackPositionTicks: done ? 0 : Ticks.from(seconds: position),
-                                        played: done || (movie.userData?.played ?? false), isFavorite: movie.userData?.isFavorite),
-                     mediaSources: [source])
+        return movie.with(userData: UserData(playbackPositionTicks: done ? 0 : Ticks.from(seconds: position),
+                                             played: done || (movie.userData?.played ?? false), isFavorite: movie.userData?.isFavorite),
+                          mediaSources: [source])
     }
 
     /// Jellyfin wins only if the film was watched somewhere else after it was watched here.

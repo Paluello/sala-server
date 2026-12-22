@@ -14,6 +14,11 @@ on:
         description: "Pubblica la release (va anche su AltStore) con questo tag (es. apple-v0.1.0). Vuoto: solo l'.ipa come artefatto."
         required: false
         default: ""
+      os:
+        description: "Mac su cui compilare l'.ipa: quelli con chip Apple restano spesso in coda, quelli Intel no"
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
       screens:
         description: "Fai le schermate iPad e iPhone in modalità demo (commit in apple/docs/screens)"
         type: boolean
@@ -52,7 +57,7 @@ jobs:
           PONTE="$RUNNER_TEMP/ponte.json" swift test 2>&1 | grep -v "^\[" || { cat "$RUNNER_TEMP/ponte.log"; exit 1; }
 
   ipa:
-    runs-on: macos-26
+    runs-on: ${{ inputs.os || 'macos-26' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -64,7 +69,11 @@ jobs:
           xcodebuild -version
       - name: Generate project
         working-directory: apple
-        run: brew install xcodegen && xcodegen generate
+        run: |
+          # Dalla release e non da brew, che sui Mac Intel lo ricompila e ci mette dieci minuti.
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
       # Build non firmata: AltStore e SideStore la firmano con l'Apple ID di chi installa.
       - name: Archive
         working-directory: apple

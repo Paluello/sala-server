@@ -139,6 +139,7 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(value("MaxWidth"), "1280")
         XCTAssertEqual(value("AudioStreamIndex"), "2")
         XCTAssertEqual(value("PlaySessionId"), "ps1")
+        XCTAssertEqual(value("SegmentContainer"), "ts")   // in mp4 a resumed film counts from zero
         XCTAssertFalse(StreamQuality.original.isConverted)
         XCTAssertTrue(StreamQuality.medium.isConverted)
     }

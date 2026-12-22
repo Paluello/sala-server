@@ -55,6 +55,24 @@ def movie_folder_name(title: str, year: int | None, tmdb_id: int | None) -> str:
     return name
 
 
+def series_folder_name(title: str, year: int | None, tmdb_id: int | None) -> str:
+    """Jellyfin wants `Series/Title (Year) [tmdbid-123]/Season 02/Title S02E05.mkv`."""
+    return movie_folder_name(title, year, tmdb_id)
+
+
+def season_folder_name(season: int) -> str:
+    return "Specials" if season == 0 else f"Season {season:02d}"
+
+
+def episode_file_stem(title: str, season: int, episodes: list[int] | tuple[int, ...]) -> str:
+    """ "Title S02E05", or "Title S02E05-E06" for a file holding two episodes."""
+    episodes = sorted(episodes)
+    label = f"S{season:02d}E{episodes[0]:02d}"
+    if len(episodes) > 1:
+        label += f"-E{episodes[-1]:02d}"
+    return f"{clean(title)} {label}"
+
+
 def pick_film_file(files: list[TorrentFile]) -> TorrentFile:
     """The film: the biggest video that is not a sample or an extra. Raises BadCopy otherwise."""
     videos = [

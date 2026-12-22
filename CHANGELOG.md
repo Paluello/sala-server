@@ -1,5 +1,33 @@
 # Novità di Sala-server
 
+## 1.3.0
+
+Novità
+- Serie TV. Cerca trova film e serie insieme; la scheda della serie mostra le stagioni con quanti episodi hai già in Jellyfin, e aprendo una stagione ogni episodio (in Jellyfin, in arrivo, manca, non ancora uscito).
+- Si chiede una stagione ("Scarica quelli che mancano"), tutto quello che manca della serie, oppure un solo episodio. Sala chiede solo gli episodi già usciti che Jellyfin non ha.
+- Sala cerca prima la stagione intera, poi gli episodi singoli; preferisce la copia che porta tutti gli episodi che mancano. Da una stagione intera, o da un pacchetto con più stagioni, riceve solo i file degli episodi che servono.
+- Ogni episodio va nella cartella della serie come vuole Jellyfin (`Titolo (Anno) [tmdbid-N]/Season 02/Titolo S02E05.mkv`), con i sottotitoli accanto. Se la serie è già in Jellyfin usa la sua cartella e la cartella della stagione che c'è già (anche "Stagione 2").
+- Se una copia non porta tutti gli episodi, Sala passa da sola alla copia successiva per quelli che mancano. Se nessuno li condivide, la richiesta finisce con gli episodi arrivati e dice quali mancano; "Cerca quelli che mancano" riprova.
+- Peso massimo per episodio nelle Impostazioni (2, 4 e 10 GB per 720p, 1080p e 4K); una stagione intera conta il peso diviso per gli episodi.
+- Nuova cartella `/series` (`SALA_SERIES_DIR`) e `SALA_JELLYFIN_SERIES_PATH`; le serie compaiono solo se la cartella c'è. Dopo ogni stagione Sala aggiorna solo le librerie serie di Jellyfin.
+- API: `GET /api/v1/catalog/search?kind=all|tv`, `GET /api/v1/catalog/trending?kind=tv`, `GET /api/v1/series/{tmdbId}`, `GET /api/v1/series/{tmdbId}/seasons/{n}`, `POST /api/v1/requests` con `{"kind": "tv", "season": 2, "episodes": [5]}`. Senza `kind` tutto funziona come prima.
+- "I miei film" diventa "I miei titoli".
+
+Sistemato
+- I nomi delle copie con "S02E05" o "Stagione 2" prima delle lingue ora vengono letti bene (prima "ITA" dopo "S02E05" poteva sfuggire).
+
+## 1.2.0 (20 dicembre 2026)
+
+Novità
+- "I miei film" mostra anche i film che hai già in Jellyfin, con le locandine e una ricerca tra i tuoi film.
+- Nei risultati di ricerca e tra i film di tendenza, quelli che hai già hanno il segno "Ce l'hai".
+- Nuovi `GET /api/v1/library` (i film in Jellyfin) e `GET /api/v1/library/{id}/poster` (la locandina passa da Sala-server, così si vede anche da fuori casa), per le app.
+
+Questa versione sostituisce l'elenco della 1.1.1 con una sola lettura della libreria, usata da ricerca, tendenze, scheda del film e "I miei film".
+
+Sistemato
+- Il controllo "ce l'ho già" cercava in Jellyfin solo per titolo: un film che Jellyfin chiama con un altro nome (per esempio in inglese) non veniva riconosciuto. Ora Sala legge tutta la libreria e confronta prima gli ID di TMDB e IMDb.
+
 ## 1.1.1 (20 dicembre 2026)
 
 Novità

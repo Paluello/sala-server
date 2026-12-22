@@ -47,10 +47,13 @@ fuori dal tunnel. `/api/v1/health` dice `"vpn": "ok"`, `"down"` o `"off"`.
 | GET/PUT | `/api/v1/settings/preferences` | Lingue, risoluzione massima, limiti di GB |
 | GET/PUT | `/api/v1/settings/tmdb` | Chiave TMDB (mai rimandata indietro) |
 | GET/POST/PUT/DELETE | `/api/v1/sources` | Fonti Torznab/RSS |
-| GET | `/api/v1/catalog/search?q=` | Cerca nel catalogo |
+| GET | `/api/v1/catalog/search?q=&kind=` | Cerca nel catalogo: `movie` (di base), `tv` o `all` |
+| GET | `/api/v1/catalog/trending?kind=` | Film (di base) o serie (`tv`) di tendenza della settimana |
+| GET | `/api/v1/series/{tmdbId}` | Scheda della serie: stagioni, con quanti episodi Jellyfin ha già |
+| GET | `/api/v1/series/{tmdbId}/seasons/{n}` | Episodi di una stagione: in Jellyfin, in arrivo, mancanti, non ancora usciti |
 | GET | `/api/v1/movies/{tmdbId}` | Scheda del film, con `inLibrary` se Jellyfin ce l'ha già |
 | GET | `/api/v1/movies/{tmdbId}/copies` | Anteprima delle copie, la migliore prima, con i motivi |
-| POST | `/api/v1/requests` | Chiedi un film (`{"tmdbId": 603}`, `"replace": true` per una copia migliore) |
+| POST | `/api/v1/requests` | Chiedi un film (`{"tmdbId": 603}`, `"replace": true` per una copia migliore) o una serie (`{"tmdbId": 95396, "kind": "tv"}`, con `"season"` ed `"episodes"` facoltativi) |
 | GET | `/api/v1/requests`, `/api/v1/requests/{id}` | I miei film: da scegliere, in arrivo, pronti; con le copie |
 | POST | `/api/v1/requests/{id}/pick` | Scegli un'altra copia (`{"copyId": 12}`) |
 | POST | `/api/v1/requests/{id}/cancel`, `/retry` | Annulla o riprova |
@@ -67,6 +70,16 @@ fuori dal tunnel. `/api/v1/health` dice `"vpn": "ok"`, `"down"` o `"off"`.
 4. Continua a condividere finché arriva al rapporto o alle ore scelte (1.0 e 72 ore di partenza), poi toglie il
    download: il film nella libreria resta.
 5. Una copia migliore di un film che c'era già prende il suo posto; la vecchia va in `.sala-cestino` per 30 giorni.
+
+### Serie
+
+Con la cartella delle serie montata su `/series` (la stessa di Jellyfin) si chiedono anche le serie, una
+stagione alla volta: Sala chiede solo gli episodi già usciti che Jellyfin non ha. Cerca prima la stagione
+intera, poi gli episodi singoli, riceve solo i file che servono e li collega come
+`Titolo (Anno) [tmdbid-N]/Season 02/Titolo S02E05.mkv` (o nella cartella della serie che Jellyfin ha già). Se
+una copia non porta tutti gli episodi passa alla successiva; quelli che nessuno condivide restano "mancanti" e
+si possono cercare di nuovo più tardi. Gli anime con la numerazione continua (episodio 1050) per ora vanno
+scelti a mano.
 
 ## Uso responsabile
 

@@ -25,6 +25,8 @@ AUTO_THRESHOLD = 50
 
 # Below these sizes a copy is squeezed so much that it looks bad on a big screen.
 SMALL_GB = {2160: 6.0, 1080: 1.5, 720: 0.7}
+# The same for one episode of a series (about 45 minutes).
+SMALL_GB_EPISODE = {2160: 1.5, 1080: 0.4, 720: 0.2}
 
 LANGUAGE_NAMES = {
     "it": "italiano",
@@ -72,7 +74,14 @@ class ScoredCopy:
     audio_guess: str | None = None
 
 
-def score_copy(copy: Copy, prefs: Preferences, original_language: str | None, year: int | None = None) -> ScoredCopy:
+def score_copy(
+    copy: Copy,
+    prefs: Preferences,
+    original_language: str | None,
+    year: int | None = None,
+    episodes: int | None = None,
+) -> ScoredCopy:
+    """`episodes` is set for series: how many episodes the copy holds, so its size is judged per episode."""
     info = parse_release(copy.title)
     score = 0.0
     reasons: list[str] = []
@@ -124,13 +133,18 @@ def score_copy(copy: Copy, prefs: Preferences, original_language: str | None, ye
 
     # Size: a limit so 4K stays watchable over the network, and a floor for squeezed copies.
     gb = copy.size_bytes / GB if copy.size_bytes else 0.0
-    limit = prefs.max_gb(resolution)
+    if episodes:
+        gb /= max(episodes, 1)
+        limit, small, unit = prefs.episode_max_gb(resolution), SMALL_GB_EPISODE, " a episodio"
+    else:
+        limit, small, unit = prefs.max_gb(resolution), SMALL_GB, ""
     if gb > limit:
         blocked = True
-        problems.append(f"Pesa {gb:.0f} GB, oltre il limite di {limit:.0f} GB")
-    elif gb and resolution in SMALL_GB and gb < SMALL_GB[resolution]:
+        shown = f"{gb:.1f}" if episodes else f"{gb:.0f}"
+        problems.append(f"Pesa {shown} GB{unit}, oltre il limite di {limit:.0f} GB")
+    elif gb and resolution in small and gb < small[resolution]:
         score -= PENALTY_SMALL
-        problems.append(f"Molto compressa ({gb:.1f} GB)")
+        problems.append(f"Molto compressa ({gb:.1f} GB{unit})")
 
     # People sharing it.
     if copy.seeders < max(prefs.min_seeders, 1):

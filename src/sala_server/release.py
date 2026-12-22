@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 
 TOKEN = re.compile(r"[A-Za-z0-9]+")
 YEAR = re.compile(r"^(19|20)\d{2}$")
+# Where a series release name stops being the title: "S02E05", "S02", "2x05", "Stagione".
+SERIES_TAG = re.compile(r"^(s\d{1,2}(e\d{1,3})*|\d{1,2}x\d{2,3}|stagion[ei]|seasons?|complete|completa)$")
 
 RESOLUTION_TOKENS = {
     "2160p": 2160,
@@ -144,7 +146,9 @@ def _tags_start(tokens: list[str]) -> int:
         if YEAR.match(tokens[i]):
             return i + 1
     for i, token in enumerate(tokens):
-        if i and (token in RESOLUTION_TOKENS or token in SOURCE_TOKENS or token in CODEC_TOKENS):
+        if i and (
+            token in RESOLUTION_TOKENS or token in SOURCE_TOKENS or token in CODEC_TOKENS or SERIES_TAG.match(token)
+        ):
             return i
     return len(tokens)
 

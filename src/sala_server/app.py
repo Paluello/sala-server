@@ -19,7 +19,7 @@ from sala_server.config import Settings
 from sala_server.db import make_engine, make_sessionmaker, run_migrations
 from sala_server.engine import TorrentEngine
 from sala_server.events import EventBroker
-from sala_server.routes import auth, catalog, requests
+from sala_server.routes import auth, catalog, library, requests, series
 from sala_server.routes import settings as settings_routes
 from sala_server.services import Services
 from sala_server.vpn import VpnGuard
@@ -27,14 +27,18 @@ from sala_server.worker import Worker
 
 
 def prepare_downloads(settings: Settings) -> None:
-    """Creates the downloads folder with an .ignore file, so Jellyfin never lists half-received films."""
-    try:
-        settings.downloads_dir.mkdir(parents=True, exist_ok=True)
-        marker = settings.downloads_dir / ".ignore"
-        if not marker.exists():
-            marker.touch()
-    except OSError as error:
-        logging.getLogger(__name__).warning("Downloads folder %s not ready: %s", settings.downloads_dir, error)
+    """Creates the downloads folders with an .ignore file, so Jellyfin never lists half-received files."""
+    folders = [settings.downloads_dir]
+    if settings.series_enabled:
+        folders.append(settings.series_downloads_dir)
+    for folder in folders:
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            marker = folder / ".ignore"
+            if not marker.exists():
+                marker.touch()
+        except OSError as error:
+            logging.getLogger(__name__).warning("Downloads folder %s not ready: %s", folder, error)
 
 
 def create_app(
@@ -92,7 +96,7 @@ def create_app(
         message = str(first.get("msg", "Dati non validi")).removeprefix("Value error, ")
         return JSONResponse(status_code=422, content={"error": {"code": "invalid", "message": message}})
 
-    for module in (auth, settings_routes, catalog, requests):
+    for module in (auth, settings_routes, catalog, series, library, requests):
         app.include_router(module.router, prefix="/api/v1")
     if settings.web_dir.is_dir():
         app.mount("/", StaticFiles(directory=settings.web_dir, html=True), name="web")

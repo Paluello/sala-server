@@ -10,4 +10,9 @@
 - iPhone: Aggiungi è il + in alto in Film e Serie, così la barra in basso tiene cinque schede.
 
 **Bug sistemati**
+- Uscendo da un film, o cambiando qualità, con la rete ferma l'app poteva restare bloccata.
+- Più tocchi ravvicinati su avanti o indietro ora fanno un salto solo fino al punto giusto.
+- Il film parte senza aspettare i file dei sottotitoli, che arrivano poco dopo.
+- Con la qualità originale Sala tiene pronto più film: regge meglio una rete che si interrompe.
+- Se il server tarda ad aprire un film compaiono l'attesa e il pulsante Annulla.
 - Una serie e un film con lo stesso numero su TMDB non si confondono più in Aggiungi.

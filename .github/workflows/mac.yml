@@ -13,6 +13,11 @@ on:
         description: "Pubblica la release con questo tag (es. mac-v0.6.1). Vuoto: solo la prova."
         required: false
         default: ""
+      os:
+        description: "Macchina su cui compilare la release"
+        type: choice
+        options: [macos-26, macos-26-intel, macos-15-intel]
+        default: macos-26
 
 concurrency:
   group: mac-${{ github.ref }}
@@ -23,8 +28,13 @@ permissions:
 
 jobs:
   mac:
-    runs-on: macos-26
-    timeout-minutes: 40
+    # I Mac con chip Apple di GitHub sono spesso occupati: si prova anche su quelli Intel, e basta che uno riesca.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.version != '' && format('["{0}"]', inputs.os) || '["macos-26", "macos-26-intel", "macos-15-intel"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Select newest Xcode 26 and generate the project
@@ -48,9 +58,10 @@ jobs:
               -derivedDataPath build -clonedSourcePackagesDirPath pacchetti -skipPackagePluginValidation "${@:2}" build > "build-$1.log" 2>&1 \
               || { grep -E "error:" "build-$1.log" | sort -u | head -100; tail -5 "build-$1.log"; exit 1; }
           }
-          build Debug ONLY_ACTIVE_ARCH=YES ARCHS=arm64
+          build Debug ONLY_ACTIVE_ARCH=YES ARCHS=$(uname -m)
           if [ -n "${{ inputs.version }}" ]; then build Release; fi
       - name: Screenshots in demo mode
+        if: matrix.os != 'macos-15-intel'   # l'app vuole macOS 26 per aprirsi
         working-directory: apple
         run: |
           mkdir -p docs/screens/mac

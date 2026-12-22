@@ -70,10 +70,11 @@ jobs:
           APP=build/Build/Products/Debug/Sala.app
           codesign -dv "$APP" 2>&1 | head -5
           swiftc -o finestre tools/windows.swift
+          clang -dynamiclib -framework OpenGL -Wno-deprecated-declarations -o opengl.dylib tools/vlc/opengl.c
           shot() {
             # Ogni opzione ha un valore: una parola in più per il Mac è un file da aprire, e la finestra non si apre.
             name=$1; shift
-            open -n "$APP" --stdout "$PWD/$name.log" --stderr "$PWD/$name.log" --args "$@"
+            open -n "$APP" ${EXTRA:+--env "$EXTRA"} --stdout "$PWD/$name.log" --stderr "$PWD/$name.log" --args "$@"
             sleep 10
             pid=$(pgrep -n -f "$APP/Contents/MacOS/Sala" || true)
             if [ -z "$pid" ]; then echo "::error::Sala si è chiusa da sola: $name"; tail -30 "$name.log"; return; fi
@@ -92,8 +93,11 @@ jobs:
           demo scheda -SalaDemoRoute movie
           demo player -SalaDemoRoute player
           demo in-sala -SalaDemoRoute player -SalaDemoAround YES
+          # Il video di VLC vuole una scheda grafica che qui non c'è: vedi tools/vlc/opengl.c.
+          EXTRA="DYLD_INSERT_LIBRARIES=$PWD/opengl.dylib"
           demo film-vero -SalaDemoRoute player -SalaDemoFile "$PWD/tools/prova.mp4"
           demo film-vero-in-sala -SalaDemoRoute player -SalaDemoAround YES -SalaDemoFile "$PWD/tools/prova.mp4"
+          EXTRA=
           demo film -SalaDemoRoute all
           demo serie -SalaDemoRoute series
           demo serie-scheda -SalaDemoRoute show
@@ -131,5 +135,5 @@ jobs:
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git add apple/docs/screens/mac 2>/dev/null || exit 0
           git commit -m "Schermate Sala per Mac (modalità demo)" || exit 0
-          git pull --no-rebase --no-edit
+          git pull --no-rebase --no-edit -X ours   # le due macchine scrivono le stesse schermate
           git push

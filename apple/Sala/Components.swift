@@ -12,43 +12,17 @@ struct PosterImage: View {
             .fill(Theme.panel)
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .overlay {
-                if Demo.isOn { DemoArt(title: title) } else { image }
-            }
-            .clipShape(.rect(cornerRadius: 8))
-    }
-
-    private var image: some View {
-        RemoteImage(url: url) {
-            Text(title)
-                .font(.caption)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(Theme.secondaryText)
-                .padding(8)
-        }
-    }
-}
-
-struct BackdropImage: View {
-    let url: URL?
-    var title: String = ""
-    /// Used blurred when the film has no backdrop, so the page is never an empty grey block.
-    var fallback: URL? = nil
-
-    var body: some View {
-        Rectangle()
-            .fill(Theme.panel)
-            .overlay {
-                if Demo.isOn {
-                    DemoArt(title: title, showsTitle: false)
-                } else if url == nil, let fallback {
-                    RemoteImage(url: fallback) { EmptyView() }
-                        .blur(radius: 30)
-                        .overlay(Color.black.opacity(0.25))
-                } else {
-                    RemoteImage(url: url) { EmptyView() }
+                if Demo.isOn { DemoArt(title: title) } else {
+                    RemoteImage(url: url) {
+                        Text(title)
+                            .font(.sala(.footnote))
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(Theme.secondaryText)
+                            .padding(8)
+                    }
                 }
             }
-            .clipped()
+            .clipShape(.rect(cornerRadius: 7))
     }
 }
 
@@ -118,26 +92,20 @@ struct RemoteImage<Placeholder: View>: View {
     }
 }
 
+/// The poster says the title already: under it there is only how far you are.
 struct PosterCell: View {
     @Environment(AppModel.self) private var model
     let movie: Movie
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            PosterImage(url: model.posterURL(movie), title: movie.title)
-                .overlay(alignment: .bottom) {
-                    if movie.canResume { ProgressBar(value: movie.progress).padding(6) }
-                }
-            Text(movie.title)
-                .font(.subheadline)
-                .lineLimit(1)
-            if let year = movie.productionYear {
-                Text(String(year))
-                    .font(.caption)
-                    .foregroundStyle(Theme.secondaryText)
+        PosterImage(url: model.posterURL(movie), title: movie.title)
+            .overlay(alignment: .bottom) {
+                if movie.canResume { ProgressBar(value: movie.progress).padding(7) }
             }
-        }
-        .contentShape(.rect)
+            .contentShape(.rect)
+            .accessibilityElement()
+            .accessibilityLabel(movie.canResume ? "\(movie.title), \(Format.remaining(movie))" : movie.title)
+            .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -147,11 +115,13 @@ struct ProgressBar: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.3))
-                Capsule().fill(Theme.accent).frame(width: geo.size.width * value)
+                Capsule().fill(.black.opacity(0.35))
+                Capsule().fill(.white.opacity(0.35))
+                Capsule().fill(.tint).frame(width: max(4, geo.size.width * value))
             }
         }
         .frame(height: 4)
+        .accessibilityHidden(true)
     }
 }
 
@@ -165,7 +135,7 @@ struct ErrorBox: View {
         } description: {
             Text(message)
         } actions: {
-            Button("Riprova", action: retry)
+            Button("Riprova", action: retry).buttonStyle(.alt)
         }
     }
 }
@@ -173,11 +143,7 @@ struct ErrorBox: View {
 /// Grey shapes in place of the posters while the list arrives, like the big streaming apps.
 struct SkeletonPoster: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            RoundedRectangle(cornerRadius: 8).fill(Theme.panel).aspectRatio(2.0 / 3.0, contentMode: .fit)
-            RoundedRectangle(cornerRadius: 3).fill(Theme.panel).frame(width: 110, height: 12)
-            RoundedRectangle(cornerRadius: 3).fill(Theme.panel).frame(width: 40, height: 10)
-        }
+        RoundedRectangle(cornerRadius: 7).fill(Theme.panel).aspectRatio(2.0 / 3.0, contentMode: .fit)
         .modifier(Pulse())
         .accessibilityHidden(true)
     }
@@ -191,22 +157,5 @@ struct Pulse: ViewModifier {
             .opacity(dim ? 0.45 : 1)
             .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dim)
             .onAppear { dim = true }
-    }
-}
-
-/// Pulled down, the picture grows and stays pinned to the top instead of sliding with the page.
-struct StretchyHeader<Content: View>: View {
-    let height: CGFloat
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        GeometryReader { geo in
-            let pull = max(0, geo.frame(in: .scrollView).minY)
-            content()
-                .frame(width: geo.size.width, height: height + pull)
-                .clipped()
-                .offset(y: -pull)
-        }
-        .frame(height: height)
     }
 }

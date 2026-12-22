@@ -112,6 +112,9 @@ public enum Format {
     }
 
     public static func remaining(_ movie: Movie) -> String {
-        "Mancano \(duration(max(0, movie.durationSeconds - movie.resumeSeconds)))"
+        let minutes = max(1, Int(((movie.durationSeconds - movie.resumeSeconds) / 60).rounded()))
+        // "Manca 1 h 5 min" but "Mancano 2 h" and "Mancano 40 min".
+        let one = minutes == 1 || (60..<120).contains(minutes)
+        return "\(one ? "Manca" : "Mancano") \(duration(Double(minutes * 60)))"
     }
 }

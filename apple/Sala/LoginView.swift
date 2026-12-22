@@ -19,8 +19,8 @@ struct LoginView: View {
             VStack(alignment: .leading, spacing: 28) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Sala")
-                        .font(.system(size: 44, weight: .bold))
-                    Text("I tuoi film, dal tuo server Jellyfin. Entra con lo stesso account che usi in Jellyfin.")
+                        .font(.title(76))
+                    Text("I tuoi film, sul grande schermo. Entra con lo stesso account che usi in Jellyfin.")
                         .foregroundStyle(Theme.secondaryText)
                 }
 
@@ -53,7 +53,7 @@ struct LoginView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
-                            .font(.callout)
+                            .font(.sala(.callout))
                         if !details.isEmpty {
                             Text("Dettagli: \(details)")
                                 .font(.caption.monospaced())
@@ -65,15 +65,12 @@ struct LoginView: View {
 
                 Button(action: submit) {
                     HStack {
-                        if working { ProgressView().tint(.black) }
-                        Text(working ? "Mi collego…" : "Entra").fontWeight(.semibold)
+                        if working { ProgressView().tint(Theme.onLight) }
+                        Text(working ? "Mi collego…" : "Entra")
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
                 }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-                .foregroundStyle(.black)
+                .buttonStyle(.main)
                 .disabled(working || address.isEmpty || username.isEmpty)
             }
             .frame(maxWidth: 420)
@@ -84,7 +81,7 @@ struct LoginView: View {
 
     private func labeled<Field: View>(_ title: String, @ViewBuilder field: () -> Field) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.secondaryText)
+            Text(title).font(.sala(.subheadline, .medium)).foregroundStyle(Theme.secondaryText)
             field()
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()

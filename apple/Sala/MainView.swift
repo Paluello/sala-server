@@ -42,7 +42,7 @@ struct MainView: View {
                 }
                 .task {
                     if Demo.isOn, Demo.route == "movie", homePath.isEmpty, let client = model.client,
-                       let movie = try? await client.movie(userId: "demo", id: Demo.value(after: "-SalaDemoMovie") ?? "f01") {
+                       !AppModel.hasHall, let movie = try? await client.movie(userId: "demo", id: Demo.value(after: "-SalaDemoMovie") ?? "f01") {
                         homePath.append(movie)
                     }
                 }
@@ -66,6 +66,14 @@ struct MainView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        .fullScreenCover(item: $model.playing) { request in
+            if let client = model.client { PlayerScreen(request: request, client: client) }
+        }
+        .task { await model.countRequests() }
+        .task {
+            guard Demo.plays, let film = try? await model.client?.movie(userId: "demo", id: "f01") else { return }
+            model.present(try? await model.playback(of: film, fromStart: false), animated: false)
+        }
     }
 }
 

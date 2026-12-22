@@ -1,167 +1,43 @@
 import SalaKit
 import SwiftUI
 
+/// A film of the library, opened from a list.
 struct MovieDetailView: View {
     @Environment(AppModel.self) private var model
     @State var movie: Movie
+    @State private var projection = Projection(seat: .film)
     @State private var error: String?
-    @State private var playing: PlaybackRequest?
-    /// True until the full film (files, tracks) has arrived from Jellyfin.
-    @State private var loadingDetails = true
+    @State private var alike: [Movie] = []
 
     init(movie: Movie) {
         _movie = State(initialValue: movie)
     }
 
-    private var source: MediaSource? { movie.mediaSources?.first }
-
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                StretchyHeader(height: 560) {
-                    BackdropImage(url: model.backdropURL(movie), title: movie.title, fallback: model.posterURL(movie, width: 800))
-                        .overlay {
-                            LinearGradient(stops: [.init(color: .black.opacity(0.5), location: 0),
-                                                   .init(color: .clear, location: 0.2),
-                                                   .init(color: .clear, location: 0.4),
-                                                   .init(color: .black, location: 1)],
-                                           startPoint: .top, endPoint: .bottom)
-                        }
-                }
-                .overlay(alignment: .bottomLeading) { header }
-
-                VStack(alignment: .leading, spacing: 28) {
-                    if let overview = movie.overview, !overview.isEmpty {
-                        Text(overview)
-                            .font(.title3)
-                            .lineSpacing(3)
-                            .frame(maxWidth: 680, alignment: .leading)
-                    }
-                    if let source { FileInfo(source: source) }
-                }
-                .padding(.horizontal, Theme.margin)
-                .padding(.top, 8)
-                .padding(.bottom, 40)
-            }
-        }
-        .background(Theme.background)
-        .ignoresSafeArea(edges: .top)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .navigationTitle("")
-        .task { await reload() }
-        .fullScreenCover(item: $playing, onDismiss: playbackEnded) { request in
-            if let client = model.client { VLCPlayerScreen(request: request, client: client) }
-        }
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(movie.title)
-                .font(.system(size: 50, weight: .bold))
-                .lineLimit(2)
-                .minimumScaleFactor(0.7)
-            HStack(spacing: 10) {
-                Text(facts).foregroundStyle(Theme.secondaryText)
-                if let rating = movie.officialRating { Badge(text: rating) }
-                if let video = source?.video, let width = video.width, width >= 3200 { Badge(text: "4K") }
-                if let range = source?.video?.videoRangeType, range != "SDR" { Badge(text: range) }
-            }
-            .font(.callout)
-            if movie.canResume {
-                HStack(spacing: 12) {
-                    ProgressBar(value: movie.progress).frame(width: 220)
-                    Text(Format.remaining(movie)).font(.callout).foregroundStyle(Theme.secondaryText)
-                }
-            }
-            actions.padding(.top, 6)
+        FilmPage(id: movie.id, picture: { await model.picture(of: movie) }, projection: projection) {
+            MovieInfo(movie: movie, projection: projection)
             if let error {
-                HStack(spacing: 12) {
-                    Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
-                    Button("Riprova") { Task { await reload() } }
-                        .buttonStyle(.bordered)
-                        .tint(.white)
-                }
+                Problem(text: error)
+                Button("Riprova") { Task { await reload() } }.buttonStyle(.alt)
             }
+        } more: {
+            if !alike.isEmpty { PosterRow(title: "Dello stesso genere", movies: alike) }
         }
-        .frame(maxWidth: 720, alignment: .leading)
-        .padding(.horizontal, Theme.margin)
-        .padding(.bottom, 24)
-    }
-
-    private var facts: String {
-        var parts: [String] = []
-        if let year = movie.productionYear { parts.append(String(year)) }
-        if movie.durationSeconds > 0 { parts.append(Format.duration(movie.durationSeconds)) }
-        if let genres = movie.genres, !genres.isEmpty { parts.append(genres.prefix(3).joined(separator: ", ")) }
-        return parts.joined(separator: " · ")
-    }
-
-    @ViewBuilder private var actions: some View {
-        HStack(spacing: 12) {
-            Button { play(from: movie.canResume ? movie.resumeSeconds : 0) } label: {
-                Group {
-                    if source == nil, loadingDetails {
-                        HStack(spacing: 10) {
-                            ProgressView().tint(.black)
-                            Text(movie.canResume ? "Riprendi" : "Guarda")
-                        }
-                    } else {
-                        Label(movie.canResume ? "Riprendi" : "Guarda", systemImage: "play.fill")
-                    }
-                }
-                    .font(.headline)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 12)
-                    .fixedSize()
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .foregroundStyle(.black)
-            if movie.canResume {
-                Button { play(from: 0) } label: {
-                    Label("Dall'inizio", systemImage: "arrow.counterclockwise")
-                        .font(.headline)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .fixedSize()
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .tint(.white)
-            }
-        }
-        .disabled(source == nil && !loadingDetails)
-    }
-
-    private func play(from seconds: Double) {
-        if source == nil, loadingDetails { return }
-        guard let source, let session = model.session else {
-            error = "Questo film non ha un file da riprodurre."
-            return
-        }
-        playing = PlaybackRequest(movie: movie, source: source, session: session, deviceId: model.identity.deviceId,
-                                  startSeconds: seconds, quality: model.quality)
-    }
-
-    private func playbackEnded() {
-        // Give Jellyfin a moment to save the position before reading it back.
-        Task {
-            try? await Task.sleep(for: .milliseconds(800))
-            await reload()
-            model.libraryVersion += 1
+        .task(id: model.libraryVersion) { await reload() }
+        .task {
+            guard let genre = movie.genres?.first, let client = model.client, let session = model.session else { return }
+            let page = try? await client.movies(userId: session.userId, sort: .rating, descending: true, genre: genre, limit: 13)
+            alike = (page?.items ?? []).filter { $0.id != movie.id }
         }
     }
 
     /// Tries twice before showing an error: on a slow connection the first answer often just arrives late.
     private func reload() async {
         guard let client = model.client, let session = model.session else { return }
-        loadingDetails = true
         error = nil
-        defer { loadingDetails = false }
         for attempt in 0..<2 {
             do {
                 movie = try await client.movie(userId: session.userId, id: movie.id)
-                error = nil
                 return
             } catch is CancellationError {
                 return
@@ -173,16 +49,62 @@ struct MovieDetailView: View {
     }
 }
 
+/// The card of a film: what it is, how to watch it, what the file holds.
+struct MovieInfo: View {
+    @Environment(AppModel.self) private var model
+    let movie: Movie
+    let projection: Projection
+
+    var body: some View {
+        Text(movie.title)
+            .font(.title(58))
+            .lineLimit(3)
+            .minimumScaleFactor(0.6)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+        FilmFacts(movie: movie, centered: false)
+        Remaining(movie: movie)
+        FlowRow(line: 12) {
+            Button { projection.start(movie, fromStart: false, model: model) } label: {
+                Label(movie.canResume ? "Riprendi" : "Guarda", systemImage: "play.fill")
+            }
+            .buttonStyle(.main)
+            if movie.canResume {
+                Button { projection.start(movie, fromStart: true, model: model) } label: {
+                    Label("Dall'inizio", systemImage: "arrow.counterclockwise")
+                }
+                .buttonStyle(.alt)
+            }
+        }
+        if let error = projection.error { Problem(text: error) }
+        if let overview = movie.overview, !overview.isEmpty {
+            Text(overview).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+        }
+        if let source = movie.mediaSources?.first { FileInfo(source: source) }
+    }
+}
+
+/// Something went wrong, said beside what you were doing.
+struct Problem: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(.sala(.callout))
+            .foregroundStyle(.orange)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct Badge: View {
     let text: String
 
     var body: some View {
         Text(text)
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(.white.opacity(0.5), lineWidth: 1))
-            .foregroundStyle(.white.opacity(0.85))
+            .font(.sala(.footnote, .medium))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 1)
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(lineWidth: 1.5))
     }
 }
 
@@ -190,38 +112,18 @@ struct FileInfo: View {
     let source: MediaSource
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Audio, sottotitoli e file").font(.headline)
-            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
-                if let video = source.video {
-                    row("Video", [resolution(video), video.codec?.uppercased(), video.videoRangeType].compactMap { $0 }.joined(separator: " · "))
-                }
-                row("Audio", source.audio.map { $0.displayTitle ?? $0.codec ?? "?" }.joined(separator: "\n"))
-                if !source.subtitles.isEmpty {
-                    row("Sottotitoli", source.subtitles.map { ($0.displayTitle ?? $0.language ?? "?") + ($0.isExternal == true ? " (file a parte)" : "") }.joined(separator: "\n"))
-                }
-            }
-            .font(.callout)
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 9) {
+            if let picture = source.picture { row("Immagine", picture) }
+            row("Audio", source.audio.isEmpty ? "Nessuno" : MediaStream.names(source.audio).joined(separator: "\n"))
+            row("Sottotitoli", source.subtitles.isEmpty ? "Nessuno" : MediaStream.names(source.subtitles).joined(separator: ", "))
         }
-        .padding(18)
-        .frame(maxWidth: 720, alignment: .leading)
-        .background(Theme.panel, in: .rect(cornerRadius: 12))
+        .font(.sala(.callout))
     }
 
     private func row(_ title: String, _ value: String) -> some View {
-        GridRow(alignment: .top) {
+        GridRow {
             Text(title).foregroundStyle(Theme.secondaryText)
-            Text(value.isEmpty ? "-" : value)
-        }
-    }
-
-    private func resolution(_ video: MediaStream) -> String? {
-        guard let width = video.width else { return nil }
-        switch width {
-        case 3200...: return "4K"
-        case 1800...: return "1080p"
-        case 1200...: return "720p"
-        default: return "\(width)×\(video.height ?? 0)"
+            Text(value).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

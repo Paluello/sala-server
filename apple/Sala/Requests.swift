@@ -1,49 +1,43 @@
 import SalaKit
 import SwiftUI
 
-/// The "In arrivo" tab: what was asked to Sala-server and where it is.
+/// The "In arrivo" tab: what was asked to Sala-server and where it is. A poster lights up from the bottom as its film arrives.
 struct RequestsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var width
     @State private var requests: [DownloadRequest] = []
     @State private var loaded = false
     @State private var error: String?
+
+    /// The ones that wait for the person come first, then those on their way, then the finished ones.
+    private var sorted: [DownloadRequest] {
+        func rank(_ r: DownloadRequest) -> Int { r.state == "needs_pick" ? 0 : r.isAlive ? 1 : 2 }
+        let list = requests.filter { $0.state != "cancelled" }
+        return Array((list.filter { rank($0) == 0 } + list.filter { rank($0) == 1 } + list.filter { rank($0) == 2 }.prefix(20)))
+    }
 
     var body: some View {
         Group {
             if model.serverClient == nil {
                 ServerConnectView()
             } else {
-                List {
-                    let alive = requests.filter(\.isAlive)
-                    let done = requests.filter { !$0.isAlive }
-                    if !alive.isEmpty {
-                        Section("In corso") {
-                            ForEach(alive) { request in
-                                NavigationLink(value: request.id) { RequestRow(request: request) }
-                                    .swipeActions { Button("Annulla", role: .destructive) { Task { await act { try await $0.cancel(requestId: request.id) } } } }
-                            }
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: width == .regular ? 400 : 300), spacing: 36, alignment: .top)],
+                              alignment: .leading, spacing: width == .regular ? 36 : 26) {
+                        ForEach(sorted) { request in
+                            RequestCard(request: request, wide: width == .regular, act: act)
                         }
                     }
-                    if !done.isEmpty {
-                        Section("Finiti") {
-                            ForEach(done.prefix(30)) { request in
-                                RequestRow(request: request)
-                                    .swipeActions {
-                                        if request.state == "failed" {
-                                            Button("Riprova") { Task { await act { try await $0.retry(requestId: request.id) } } }.tint(Theme.accent)
-                                        }
-                                    }
-                            }
-                        }
-                    }
+                    .padding(.horizontal, PosterGrid.margin(width))
+                    .padding(.top, 12)
+                    .padding(.bottom, 30)
                 }
-                .scrollContentBackground(.hidden)
                 .overlay {
                     if let error, requests.isEmpty {
                         ErrorBox(message: error) { Task { await load() } }
-                    } else if loaded, requests.isEmpty {
+                    } else if loaded, sorted.isEmpty {
                         ContentUnavailableView("Niente in arrivo", systemImage: "tray",
-                                               description: Text("I film che aggiungi dalla scheda Aggiungi compaiono qui finché non sono pronti."))
+                                               description: Text("I film che aggiungi con la lente compaiono qui finché non sono pronti."))
                     } else if !loaded {
                         ProgressView()
                     }
@@ -66,8 +60,9 @@ struct RequestsView: View {
     private func load() async {
         guard let client = model.serverClient else { return }
         do {
-            requests = try await client.requests()
-            model.activeRequests = requests.filter(\.isAlive).count
+            let list = try await client.requests()
+            withAnimation(.easeInOut(duration: 0.6)) { requests = list }
+            model.noteRequests(list)
             error = nil
         } catch is CancellationError {
             return
@@ -77,51 +72,114 @@ struct RequestsView: View {
         loaded = true
     }
 
-    private func act(_ action: (SalaServerClient) async throws -> DownloadRequest) async {
+    private func act(_ action: @escaping (SalaServerClient) async throws -> DownloadRequest) {
         guard let client = model.serverClient else { return }
-        do {
-            _ = try await action(client)
-            await load()
-        } catch {
-            self.error = model.message(for: error)
+        Task {
+            do {
+                _ = try await action(client)
+                await load()
+            } catch {
+                self.error = model.message(for: error)
+            }
         }
     }
 }
 
-struct RequestRow: View {
+struct RequestCard: View {
     let request: DownloadRequest
+    let wide: Bool
+    let act: (@escaping (SalaServerClient) async throws -> DownloadRequest) -> Void
+    @State private var confirmCancel = false
 
-    var body: some View {
-        HStack(spacing: 16) {
-            RemotePoster(url: request.posterUrl, title: request.title).frame(width: 56)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(request.title).font(.headline).lineLimit(1)
-                    if let year = request.year { Text(String(year)).foregroundStyle(Theme.secondaryText) }
-                }
-                Text(request.stateText)
-                    .font(.subheadline)
-                    .foregroundStyle(request.state == "needs_pick" ? .orange : request.state == "ready" ? Theme.accent : Theme.secondaryText)
-                if request.state == "downloading" {
-                    ProgressBar(value: request.progress).frame(maxWidth: 360)
-                    Text(detail).font(.caption).foregroundStyle(Theme.secondaryText)
-                }
-                if let message = request.message, !message.isEmpty {
-                    Text(message).font(.caption).foregroundStyle(Theme.secondaryText)
-                }
-            }
+    /// How much of the poster is lit.
+    private var lit: Double {
+        switch request.state {
+        case "downloading": request.progress
+        case "importing", "refreshing", "ready": 1
+        default: 0
         }
-        .padding(.vertical, 6)
     }
 
-    private var detail: String {
-        var parts: [String] = []
-        if let peers = request.peers, peers > 0 { parts.append("Lo ricevi da \(peers) persone") }
-        if let rate = request.downloadRate, rate > 0 {
-            parts.append(ByteCountFormatter.string(fromByteCount: Int64(rate), countStyle: .file) + "/s")
+    var body: some View {
+        HStack(spacing: wide ? 24 : 16) {
+            RemotePoster(url: request.posterUrl, title: request.title)
+                .saturation(0.15)
+                .brightness(-0.1)
+                .opacity(request.state == "needs_pick" ? 0.65 : 0.4)
+                .overlay {
+                    RemotePoster(url: request.posterUrl, title: request.title)
+                        .mask(alignment: .bottom) {
+                            GeometryReader { geo in
+                                Rectangle().frame(height: geo.size.height * lit).frame(maxHeight: .infinity, alignment: .bottom)
+                            }
+                        }
+                }
+                .overlay {
+                    if request.state == "downloading" {
+                        GeometryReader { geo in
+                            Rectangle().fill(.tint).frame(height: 3).offset(y: geo.size.height * (1 - lit) - 1.5)
+                        }
+                    }
+                }
+                .clipShape(.rect(cornerRadius: 7))
+                .frame(width: wide ? 190 : 124)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(request.title).font(.title(wide ? 32 : 27)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                if request.state == "downloading" {
+                    Text(request.progress, format: .percent.precision(.fractionLength(0)))
+                        .font(.title(wide ? 60 : 48))
+                        .contentTransition(.numericText())
+                } else {
+                    Text(headline).font(.sala(.body, .semibold))
+                }
+                if let detail { Text(detail).font(.sala(.callout)).foregroundStyle(Theme.secondaryText).fixedSize(horizontal: false, vertical: true) }
+                buttons.padding(.top, 8)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        if let size = request.sizeBytes, size > 0 { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
-        return parts.joined(separator: " · ")
+        .accessibilityElement(children: .contain)
+        .confirmationDialog("Annullare \(request.title)?", isPresented: $confirmCancel, titleVisibility: .visible) {
+            Button("Annulla la richiesta", role: .destructive) { act { try await $0.cancel(requestId: request.id) } }
+            Button("Lascia stare", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        if request.state == "needs_pick" {
+            NavigationLink("Scegli la copia", value: request.id).buttonStyle(.main)
+        }
+        if request.state == "failed" {
+            Button("Riprova") { act { try await $0.retry(requestId: request.id) } }.buttonStyle(.main)
+        }
+        if request.isAlive {
+            Button("Annulla") { confirmCancel = true }
+                .buttonStyle(.plain)
+                .font(.sala(.callout, .medium))
+                .foregroundStyle(Theme.secondaryText)
+                .frame(minHeight: 44)
+        }
+    }
+
+    private var headline: String {
+        switch request.state {
+        case "needs_pick": "Serve una tua scelta"
+        case "searching", "queued": "Cerco una copia"
+        default: request.stateText
+        }
+    }
+
+    private var detail: String? {
+        if request.state == "downloading" {
+            if let seconds = request.secondsLeft {
+                let minutes = max(1, Int((seconds / 60).rounded()))
+                let one = minutes == 1 || (60..<120).contains(minutes)
+                return "\(one ? "Manca" : "Mancano") circa \(Format.duration(Double(minutes * 60)))"
+            }
+            return request.peers == 0 ? "Aspetto qualcuno che lo condivida" : nil
+        }
+        if let message = request.message, !message.isEmpty { return message }
+        return nil
     }
 }
 
@@ -147,14 +205,15 @@ struct PickCopyView: View {
                         }
                     }
                 } else {
-                    RequestRow(request: request)
+                    Text(request.stateText)
                 }
             }
             if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
         }
         .scrollContentBackground(.hidden)
         .background(Theme.background)
-        .navigationTitle(request?.title ?? "Richiesta")
+        .navigationTitle(request.map { "Scegli la copia di \($0.title)" } ?? "Scegli la copia")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .overlay { if request == nil && error == nil { ProgressView() } }
     }
@@ -183,8 +242,8 @@ struct CopyRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text([copy.resolution, copy.codec, copy.hdr == true ? "HDR" : nil, copy.audioName.map { "Audio \($0)" }]
-                    .compactMap { $0 }.joined(separator: " · "))
-                    .font(.headline)
+                    .compactMap { $0 }.joined(separator: ", "))
+                    .font(.sala(.headline))
                 Spacer()
                 if let size = copy.sizeBytes {
                     Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)).foregroundStyle(Theme.secondaryText)
@@ -192,10 +251,10 @@ struct CopyRow: View {
             }
             Text(copy.title).font(.caption.monospaced()).foregroundStyle(Theme.secondaryText).lineLimit(1)
             if let reasons = copy.reasons, !reasons.isEmpty {
-                Label(reasons.joined(separator: " · "), systemImage: "checkmark").font(.caption).foregroundStyle(Theme.accent)
+                Label(reasons.joined(separator: ", "), systemImage: "checkmark").font(.sala(.footnote)).foregroundStyle(.tint)
             }
             if let problems = copy.problems, !problems.isEmpty {
-                Label(problems.joined(separator: " · "), systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                Label(problems.joined(separator: ", "), systemImage: "exclamationmark.triangle").font(.sala(.footnote)).foregroundStyle(.orange)
             }
         }
         .padding(.vertical, 4)

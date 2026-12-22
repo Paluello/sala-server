@@ -3,58 +3,67 @@ import SwiftUI
 
 struct AllMoviesView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var width
+
+    enum Filter: Hashable {
+        case all, unfinished, fourK, genre(String)
+
+        var title: String {
+            switch self {
+            case .all: "Tutti"
+            case .unfinished: "Da finire"
+            case .fourK: "4K"
+            case .genre(let name): name
+            }
+        }
+    }
+
     @State private var movies: [Movie] = []
+    @State private var genres: [String] = []
+    @State private var filter: Filter = .all
     @State private var total = 0
     @State private var search = ""
     @State private var sort: MovieSort = .name
     @State private var loading = false
     @State private var loaded = false
     @State private var error: String?
-    /// Bumped by every new search or sort: answers to an older request are dropped.
+    /// Bumped by every new search, choice or sort: answers to an older request are dropped.
     @State private var generation = 0
-
-    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 22, alignment: .top)]
 
     var body: some View {
         ScrollView {
-            if total > 0 {
-                Text(total == 1 ? "1 film" : "\(total) film")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondaryText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Theme.margin)
-            }
-            LazyVGrid(columns: columns, spacing: 28) {
-                if movies.isEmpty, !loaded, error == nil {
-                    ForEach(0..<18, id: \.self) { _ in SkeletonPoster() }
+            VStack(alignment: .leading, spacing: 20) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach([.all, .unfinished, .fourK] + genres.map(Filter.genre), id: \.self) { choice in
+                            Chip(title: choice.title, on: choice == filter) { filter = choice }
+                        }
+                    }
+                    .padding(.horizontal, margin)
                 }
-                ForEach(movies) { movie in
-                    NavigationLink(value: movie) { PosterCell(movie: movie) }
-                        .buttonStyle(.plain)
-                        .onAppear { if movie.id == movies.last?.id { Task { await loadMore() } } }
+                .scrollClipDisabled()
+                LazyVGrid(columns: PosterGrid.columns(width), spacing: PosterGrid.gap(width)) {
+                    if movies.isEmpty, !loaded, error == nil {
+                        ForEach(0..<18, id: \.self) { _ in SkeletonPoster() }
+                    }
+                    ForEach(movies) { movie in
+                        NavigationLink(value: movie) { PosterCell(movie: movie) }
+                            .buttonStyle(.plain)
+                            .onAppear { if movie.id == movies.last?.id { Task { await loadMore() } } }
+                    }
                 }
+                .padding(.horizontal, margin)
+                footer.frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, Theme.margin)
-            .padding(.vertical, 16)
-            if let error {
-                ErrorBox(message: error) { Task { await reload() } }
-            } else if loaded, movies.isEmpty {
-                if search.isEmpty {
-                    ContentUnavailableView("Nessun film", systemImage: "film",
-                                           description: Text("La libreria film di Jellyfin è vuota."))
-                } else {
-                    ContentUnavailableView.search(text: search)
-                }
-            } else if loading, !movies.isEmpty {
-                ProgressView().padding(.bottom, 24)
-            }
+            .padding(.top, 8)
+            .padding(.bottom, 30)
         }
         .background(Theme.background)
         .navigationTitle("Film")
         .searchable(text: $search, prompt: "Cerca nei tuoi film")
         .toolbar {
             Menu {
-                Picker("Ordina", selection: $sort) {
+                Picker("Ordina per", selection: $sort) {
                     Text("Titolo").tag(MovieSort.name)
                     Text("Aggiunti di recente").tag(MovieSort.added)
                     Text("Anno").tag(MovieSort.year)
@@ -64,12 +73,37 @@ struct AllMoviesView: View {
                 Label("Ordina", systemImage: "arrow.up.arrow.down")
             }
         }
-        .task(id: "\(search)|\(sort.rawValue)|\(model.libraryVersion)") {
+        .task {
+            guard genres.isEmpty, let client = model.client, let session = model.session else { return }
+            genres = (try? await client.genres(userId: session.userId)) ?? []
+        }
+        .task(id: "\(search)|\(sort.rawValue)|\(filter.title)|\(model.libraryVersion)") {
             if !search.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
             guard !Task.isCancelled else { return }
             await reload()
         }
         .refreshable { await reload() }
+    }
+
+    private var margin: CGFloat { PosterGrid.margin(width) }
+
+    @ViewBuilder private var footer: some View {
+        if let error {
+            ErrorBox(message: error) { Task { await reload() } }
+        } else if loaded, movies.isEmpty {
+            if !search.isEmpty {
+                ContentUnavailableView.search(text: search)
+            } else if filter == .unfinished {
+                ContentUnavailableView("Niente da finire", systemImage: "checkmark", description: Text("I film che lasci a metà compaiono qui."))
+            } else {
+                ContentUnavailableView("Nessun film", systemImage: "film",
+                                       description: Text(filter == .all ? "La libreria film di Jellyfin è vuota." : "Non hai film di questo tipo."))
+            }
+        } else if loading, !movies.isEmpty {
+            ProgressView()
+        } else if total > 0 {
+            Text("\(total) film").foregroundStyle(Theme.secondaryText)
+        }
     }
 
     private var descending: Bool { sort != .name }
@@ -91,9 +125,12 @@ struct AllMoviesView: View {
     private func loadPage(_ current: Int) async {
         guard let client = model.client, let session = model.session else { return }
         loading = true
+        var genre: String?
+        if case .genre(let name) = filter { genre = name }
         do {
-            let page = try await client.movies(userId: session.userId, sort: sort, descending: descending,
-                                               search: search, startIndex: movies.count, limit: 120)
+            let page = try await client.movies(userId: session.userId, sort: sort, descending: descending, search: search, genre: genre,
+                                               onlyResumable: filter == .unfinished, only4K: filter == .fourK,
+                                               startIndex: movies.count, limit: 120)
             guard current == generation else { return }
             let known = Set(movies.map(\.id))
             movies += page.items.filter { !known.contains($0.id) }
@@ -108,4 +145,14 @@ struct AllMoviesView: View {
         }
         if current == generation { loading = false }
     }
+}
+
+/// The wall of posters: three to a row in the hand, as many as fit on iPad.
+enum PosterGrid {
+    static func columns(_ width: UserInterfaceSizeClass?) -> [GridItem] {
+        width == .regular ? [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 18, alignment: .top)]
+                          : Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3)
+    }
+    static func gap(_ width: UserInterfaceSizeClass?) -> CGFloat { width == .regular ? 18 : 10 }
+    static func margin(_ width: UserInterfaceSizeClass?) -> CGFloat { width == .regular ? 28 : 16 }
 }

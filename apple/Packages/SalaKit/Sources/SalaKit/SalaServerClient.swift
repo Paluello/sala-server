@@ -117,6 +117,12 @@ public struct DownloadRequest: Decodable, Sendable, Equatable, Identifiable {
 
     public var isAlive: Bool { !["ready", "failed", "cancelled"].contains(state) }
 
+    /// Seconds left at the speed of this moment, when there is enough to tell.
+    public var secondsLeft: Double? {
+        guard state == "downloading", let rate = downloadRate, rate > 0, let size = sizeBytes, size > 0 else { return nil }
+        return Double(size) * (1 - progress) / Double(rate)
+    }
+
     /// The state in words, for the list.
     public var stateText: String {
         switch state {
@@ -184,6 +190,13 @@ public actor SalaServerClient {
     public func search(_ query: String) async throws -> [CatalogMovie] {
         struct Results: Decodable { let results: [CatalogMovie] }
         let results: Results = try await send("GET", "catalog/search", query: [URLQueryItem(name: "q", value: query)])
+        return results.results
+    }
+
+    /// What people are watching this week, to browse before typing. Needs Sala-server 1.1.
+    public func trending() async throws -> [CatalogMovie] {
+        struct Results: Decodable { let results: [CatalogMovie] }
+        let results: Results = try await send("GET", "catalog/trending")
         return results.results
     }
 

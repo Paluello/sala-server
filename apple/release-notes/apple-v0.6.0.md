@@ -1,0 +1,17 @@
+**Novità**
+- iPad: la Home è una sala di cinema in 3D. Il film sta sullo schermo e la sua luce illumina pareti, poltrone e pavimento. All'avvio si apre il sipario.
+- iPad: sulla parete di sinistra ci sono i film da continuare, su quella di destra gli ultimi aggiunti. Ti giri trascinando con un dito o con i pulsanti in basso; tocchi una locandina e il film va sullo schermo.
+- iPad: premi Riprendi e la vista si avvicina allo schermo finché lo riempie. Nel player il pulsante "In sala" fa il contrario: il film resta sullo schermo, con la sala intorno.
+- iPad: la sala si muove un poco quando inclini l'iPad. Si spegne in Impostazioni, e con Riduci movimento sta ferma.
+- iPhone: Home nuova, con lo schermo in alto, la luce del film sulla pagina e le poltrone davanti. Scorri di lato per cambiare film. I film si guardano in orizzontale.
+- Riprendi il film direttamente dalla Home, senza passare dalla scheda.
+- I pulsanti e le barre prendono il colore del film che hai davanti. Caratteri nuovi per titoli e testi.
+- Film: scegli tra Da finire, 4K e i generi che hai in libreria.
+- Aggiungi: prima di cercare vedi i film di tendenza della settimana.
+- In arrivo: la locandina si accende dal basso man mano che il film arriva, con il tempo che manca.
+- Audio e sottotitoli hanno nomi semplici, come "Italiano 5.1".
+
+**Bug sistemati**
+- "Mancano 1 h" ora è "Manca 1 h".
+- Nel player su iPhone i pulsanti in basso non ci stavano tutti.
+- Le locandine nella pagina Aggiungi potevano restare vuote se la rete rallentava: ora Sala riprova.

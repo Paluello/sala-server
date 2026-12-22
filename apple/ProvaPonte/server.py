@@ -1,4 +1,4 @@
-"""Sala-server's bridge in front of a pretend Jellyfin, for the tests of the app's end. Writes what they need as JSON."""
+"""Sala-server's bridge in front of a pretend Jellyfin, for the tests of the app's end. Writes its ticket as JSON."""
 
 import asyncio
 import json

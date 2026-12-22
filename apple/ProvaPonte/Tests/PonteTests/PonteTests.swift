@@ -58,6 +58,19 @@ final class PonteTests: XCTestCase {
         await tunnel.stop()
     }
 
+    /// On this one machine the network is not the limit: a slow film would be the bridge's own fault.
+    func testAWholeFilmIsNotHeldBack() async throws {
+        let tunnel = BridgeTunnel(info: info)
+        let port = try await tunnel.start()[.jellyfin]!
+        let start = Date()
+        let (data, _) = try await get("film", port: port)
+        let speed = Double(data.count) * 8 / Date().timeIntervalSince(start)
+        print("Ponte: film a \(Int(speed / 1e6)) Mbps")
+        XCTAssertEqual(data.count, 60_000_000)
+        XCTAssertGreaterThan(speed, 100e6)
+        await tunnel.stop()
+    }
+
     func testSpeedIsMeasured() async throws {
         let tunnel = BridgeTunnel(info: info)
         _ = try await tunnel.start()

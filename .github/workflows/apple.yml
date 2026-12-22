@@ -35,12 +35,7 @@ jobs:
 
   # Il ponte iroh dell'app contro quello vero di Sala-server, passando da un Jellyfin finto.
   ponte:
-    # I Mac di GitHub sono spesso occupati: si prova su due tipi, e basta che uno riesca.
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-26, macos-15]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -50,7 +45,8 @@ jobs:
           set -o pipefail
           # libtorrent non ha una versione per ogni Mac, e il ponte non la usa.
           uv sync --frozen --python 3.13 --no-install-package libtorrent
-          uv run --no-sync python apple/ProvaPonte/server.py "$RUNNER_TEMP/ponte.json" > "$RUNNER_TEMP/ponte.log" 2>&1 &
+          .venv/bin/python apple/ProvaPonte/server.py "$RUNNER_TEMP/ponte.json" > "$RUNNER_TEMP/ponte.log" 2>&1 &
+          trap "kill $!" EXIT
           for _ in $(seq 40); do [ -s "$RUNNER_TEMP/ponte.json" ] && break; sleep 1; done
           cd apple/ProvaPonte
           PONTE="$RUNNER_TEMP/ponte.json" swift test 2>&1 | grep -v "^\[" || { cat "$RUNNER_TEMP/ponte.log"; exit 1; }

@@ -1,5 +1,10 @@
 # Novità di Sala-server
 
+## 1.4.2
+
+Sistemato
+- Da fuori casa i film passavano dal ponte al massimo a una sessantina di Mbps, molto meno su un NAS, occupando un intero processore. Ora il limite è la linea di casa.
+
 ## 1.4.1
 
 Sistemato

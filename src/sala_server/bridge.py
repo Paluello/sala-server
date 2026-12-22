@@ -18,6 +18,7 @@ Targets:
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import json
 import logging
 import secrets
@@ -35,6 +36,25 @@ PAIR_SECONDS = 10 * 60
 MAX_SPEED_BYTES = 16 * 1024 * 1024
 
 log = logging.getLogger(__name__)
+
+
+def quick_writes() -> None:
+    """iroh's Python bindings (1.2) hand bytes to Rust one at a time in a Python loop: a whole CPU core for 66 Mbps,
+    much less on a NAS, with the rest of the server waiting. The same copy in one go."""
+    from iroh import iroh_ffi
+
+    builder = getattr(iroh_ffi, "_UniffiRustBufferBuilder", None)
+    if builder is None or not hasattr(builder, "_reserve"):
+        log.warning("Bridge: iroh's bindings have changed, films from outside may be slow")
+        return
+
+    def write(self, value) -> None:
+        with self._reserve(len(value)):
+            if value:
+                start = ctypes.addressof(self.rbuf.data.contents) + self.rbuf.len
+                ctypes.memmove(start, bytes(value), len(value))
+
+    builder.write = write
 
 
 def encode_frame(payload: dict) -> bytes:
@@ -125,6 +145,7 @@ class Bridge:
     async def start(self) -> None:
         self.status = "starting"
         try:
+            quick_writes()
             try:
                 self.endpoint = await self._bind(self.settings.bridge_port)
             except Exception as error:  # noqa: BLE001 - any free port works too, only less often directly

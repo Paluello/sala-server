@@ -110,7 +110,7 @@ extension JellyfinClient {
         return Self.next(after: episode, in: all)
     }
 
-    static func next(after episode: Movie, in all: [Movie]) -> Movie? {
+    public static func next(after episode: Movie, in all: [Movie]) -> Movie? {
         let ordered = all.filter { ($0.parentIndexNumber ?? 0) > 0 }   // specials never play on their own
         guard let index = ordered.firstIndex(where: { $0.id == episode.id }), index + 1 < ordered.count else { return nil }
         return ordered[index + 1]

@@ -11,7 +11,7 @@ struct PictureLight {
     /// The picture at 48 × 27, RGBA: the blurred reflection on the floor.
     var pixels: [UInt8]
 
-    static let none = PictureLight(cells: Array(repeating: SIMD3(0.02, 0.016, 0.014), count: 6), tint: Theme.warm,
+    static let dark = PictureLight(cells: Array(repeating: SIMD3(0.02, 0.016, 0.014), count: 6), tint: Theme.warm,
                                    pixels: Array(repeating: 0, count: width * height * 4))
 
     init(cells: [SIMD3<Float>], tint: Color, pixels: [UInt8]) {

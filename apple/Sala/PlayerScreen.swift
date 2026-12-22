@@ -428,7 +428,7 @@ struct PlayerScreen: View {
             hall?.show(picture, id: request.movie.id, cut: true)
         }
         .onChange(of: controller.started) { runHall() }
-        .onChange(of: phase) { phase == .background ? hall?.isRunning = false : runHall() }
+        .onChange(of: phase) { if phase == .background { hall?.isRunning = false } else { runHall() } }
         .onChange(of: controller.ended) { _, ended in if ended { close() } }
     }
 

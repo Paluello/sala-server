@@ -154,7 +154,7 @@ final class Hall: NSObject, MTKViewDelegate {
     private var film: MTLTexture?, soft: MTLTexture
     private var showing: String?
     private var waiting: (film: MTLTexture?, light: PictureLight)?
-    private var cells = PictureLight.none.cells, goalCells = PictureLight.none.cells
+    private var cells = PictureLight.dark.cells, goalCells = PictureLight.dark.cells
     private var screenOn: Float = 0
 
     private var house: Float = 0.24, dim: Float = 1, curtain: Float = 1, curtainGoal: Float = 1
@@ -174,7 +174,7 @@ final class Hall: NSObject, MTKViewDelegate {
 
     init?(curtainClosed: Bool = false) {
         guard let engine = HallEngine.shared,
-              let soft = engine.texture(PictureLight.none.pixels, width: PictureLight.width, height: PictureLight.height, mipmapped: false) else { return nil }
+              let soft = engine.texture(PictureLight.dark.pixels, width: PictureLight.width, height: PictureLight.height, mipmapped: false) else { return nil }
         self.engine = engine
         self.soft = soft
         super.init()
@@ -187,7 +187,7 @@ final class Hall: NSObject, MTKViewDelegate {
     func show(_ image: UIImage?, id: String, cut: Bool = false) {
         guard id != showing || (film == nil && waiting?.film == nil) else { return }
         showing = id
-        let light = image.map(PictureLight.init) ?? .none
+        let light = image.map { PictureLight($0) } ?? PictureLight.dark
         let texture = image.flatMap { engine.texture($0, width: 1280, height: 720) }
         waiting = (texture, light)
         if cut || film == nil { swap(); screenOn = cut ? 1 : 0 }

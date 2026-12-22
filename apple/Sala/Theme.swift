@@ -16,7 +16,7 @@ enum Theme {
 
     /// Titles in the navigation bar, in the same letters as the films' titles.
     static func styleBars() {
-        let ink = UIColor(ink)
+        let ink = UIColor(Theme.ink)
         if let large = UIFont(name: titleFont, size: 46), let small = UIFont(name: "InstrumentSans-SemiBold", size: 17) {
             UINavigationBar.appearance().largeTitleTextAttributes = [.font: large, .foregroundColor: ink]
             UINavigationBar.appearance().titleTextAttributes = [.font: small, .foregroundColor: ink]

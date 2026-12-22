@@ -129,7 +129,7 @@ jobs:
           body_path: apple/release-notes/${{ inputs.version }}.md
           files: apple/Sala-Mac.zip
       - name: Commit screenshots
-        if: always()
+        if: always() && github.ref != 'refs/heads/main'   # su main non si scrive da qui
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"

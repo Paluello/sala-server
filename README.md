@@ -37,6 +37,25 @@ fonte. Dopo puoi cercare un film, chiederlo e seguirlo in "I miei film". L'API �
 pausa download e condivisioni finché non torna. Il firewall del container VPN blocca comunque tutto il traffico
 fuori dal tunnel. `/api/v1/health` dice `"vpn": "ok"`, `"down"` o `"off"`.
 
+## Da fuori casa
+
+Sala-server fa anche da ponte: da fuori l'app raggiunge lui e Jellyfin attraverso [iroh](https://iroh.computer),
+senza VPN, senza dominio e senza aprire porte sul router. Serve l'app Sala dalla versione 0.8.
+
+- **Abbinare un dispositivo:** da casa apri `http://IP-del-NAS:8585/pair` (o Impostazioni › Da fuori casa) e
+  inquadra il QR. Vale 10 minuti e per un solo dispositivo. Jellyfin chiede comunque il suo accesso.
+- **Collegamento diretto:** quando le due reti lo permettono i dati vanno dal NAS all'iPad senza passare da
+  nessuno. La velocità è quella di caricamento della linea di casa.
+- **Attraverso un relay:** se il collegamento diretto non riesce, i dati passano, sempre cifrati, dai relay
+  gratuiti di iroh. Sono pensati per prove e uso personale, hanno un limite di velocità non dichiarato e nessuna
+  garanzia: la libreria si sfoglia, un film alla qualità originale può non farcela. L'app può misurare la
+  velocità prima di partire e chiedere a Jellyfin una qualità più leggera.
+- **Per avere più spesso il collegamento diretto** pubblica la porta UDP 8586 del container, come nel compose, e se
+  vuoi inoltrala sul router. `SALA_BRIDGE_RELAY` indica un relay tuo al posto di quelli di iroh.
+- L'identità sta in `data/bridge.json`: se la cancelli, i dispositivi vanno abbinati di nuovo.
+  `SALA_BRIDGE_ENABLED=false` spegne tutto. Con la VPN per i download anche il ponte passa dalla VPN, quindi il
+  collegamento diretto riesce più di rado.
+
 ## API (v1)
 
 | Metodo | Percorso | Cosa fa |
@@ -44,6 +63,7 @@ fuori dal tunnel. `/api/v1/health` dice `"vpn": "ok"`, `"down"` o `"off"`.
 | GET | `/api/v1/health` | Stato del server, aperto a tutti |
 | POST | `/api/v1/auth/login` | Accesso con nome e password di Jellyfin |
 | POST | `/api/v1/auth/jellyfin` | Accesso con la sessione Jellyfin che l'app ha già |
+| GET | `/api/v1/bridge` | Quello che serve all'app per arrivare da fuori casa, e come è collegato ora ogni dispositivo |
 | GET/PUT | `/api/v1/settings/preferences` | Lingue, risoluzione massima, limiti di GB |
 | GET/PUT | `/api/v1/settings/tmdb` | Chiave TMDB (mai rimandata indietro) |
 | GET/POST/PUT/DELETE | `/api/v1/sources` | Fonti Torznab/RSS |

@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from sala_server import __version__
+from sala_server.bridge import Bridge
 from sala_server.clients.jellyfin import JellyfinClient
 from sala_server.clients.tmdb import TmdbClient
 from sala_server.clients.torznab import TorznabClient
@@ -19,7 +20,7 @@ from sala_server.config import Settings
 from sala_server.db import make_engine, make_sessionmaker, run_migrations
 from sala_server.engine import TorrentEngine
 from sala_server.events import EventBroker
-from sala_server.routes import auth, catalog, library, requests, series
+from sala_server.routes import auth, catalog, library, pairing, requests, series
 from sala_server.routes import settings as settings_routes
 from sala_server.services import Services
 from sala_server.vpn import VpnGuard
@@ -74,11 +75,19 @@ def create_app(
             torrents = LibtorrentEngine(settings.torrent_state_dir, settings.torrent_port)
         worker = Worker(services, torrents, EventBroker())
         app.state.services, app.state.worker = services, worker
+        bridge = Bridge(settings) if settings.bridge_enabled and start_worker else None
+        app.state.bridge = bridge
+        # In the background: reaching a relay can take a few seconds, the API is ready at once.
+        bridge_start = asyncio.create_task(bridge.start()) if bridge else None
         if start_worker:
             worker.start()
         try:
             yield
         finally:
+            if bridge and bridge_start:
+                bridge_start.cancel()
+                await asyncio.gather(bridge_start, return_exceptions=True)
+                await bridge.stop()
             await worker.stop()
             await torrents.close()
             await db_engine.dispose()
@@ -98,6 +107,7 @@ def create_app(
 
     for module in (auth, settings_routes, catalog, series, library, requests):
         app.include_router(module.router, prefix="/api/v1")
+    app.include_router(pairing.router)
     if settings.web_dir.is_dir():
         app.mount("/", StaticFiles(directory=settings.web_dir, html=True), name="web")
     return app

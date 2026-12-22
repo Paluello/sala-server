@@ -59,6 +59,13 @@ class Settings(BaseSettings):
     vpn_status_url: str = "http://127.0.0.1:8000/v1/vpn/status"
     vpn_api_key: str = ""
 
+    # Bridge: the app reaches this server and Jellyfin from outside the house through iroh. The UDP port is
+    # fixed so it can be published by Docker (and opened on the router, optional) for direct connections.
+    # The relay is used only when no direct path exists; empty = iroh's free public ones.
+    bridge_enabled: bool = True
+    bridge_port: int = 8586
+    bridge_relay: str = ""
+
     torrent_port: int = 6881
     trash_days: int = 30
     worker_interval_seconds: float = 3.0

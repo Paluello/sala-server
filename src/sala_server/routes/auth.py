@@ -40,6 +40,7 @@ async def health(request: Request, services: ServicesDep, session: SessionDep) -
         "catalog": "ok" if await services.tmdb_key(session) else "not_configured",
         "sources": sources or 0,
         "setupNeeded": not prefs.configured,
+        "bridge": getattr(getattr(request.app.state, "bridge", None), "status", "off"),
         "vpn": "off" if services.vpn is None else ("down" if request.app.state.worker.vpn_down else "ok"),
     }
 
@@ -81,3 +82,12 @@ async def _sign_in(account: JellyfinUser, services: ServicesDep, session: Sessio
 @router.get("/auth/me")
 async def me(user: UserDep) -> dict:
     return user_json(user)
+
+
+@router.get("/bridge")
+async def bridge_info(request: Request, user: UserDep) -> dict:
+    """What the app keeps (at home) to reach this server and Jellyfin from outside through iroh."""
+    bridge = getattr(request.app.state, "bridge", None)
+    if bridge is None:
+        raise api_error(404, "bridge_off", "Il ponte è spento su questo server (SALA_BRIDGE_ENABLED)")
+    return bridge.info()

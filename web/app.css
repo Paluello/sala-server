@@ -224,6 +224,25 @@ input::placeholder { color: var(--faint); }
   .row-item { grid-template-columns: 52px minmax(0, 1fr) auto; }
   .row-item .acts { grid-column: 3; grid-row: 1 / span 2; margin: 0; justify-content: flex-end; }
 }
+/* Series: seasons that open into their episodes */
+.linkish { all: unset; cursor: pointer; font-weight: 600; line-height: 1.3; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+.linkish::after { content: ""; width: 7px; height: 7px; border-right: 2px solid var(--faint); border-bottom: 2px solid var(--faint); transform: rotate(45deg) translateY(-2px); transition: transform 0.2s ease; }
+.linkish[aria-expanded="true"]::after { transform: rotate(225deg) translate(-2px, 0); }
+.linkish:focus:not(:focus-visible) { background: none; }
+.linkish:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+.season-row .episodes { grid-column: 1 / -1; }
+.episode-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.episode-list li { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.episode-list .ep-n { color: var(--faint); font-variant-numeric: tabular-nums; text-align: right; }
+.episode-list .ep-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.episode-list .ep-s { font-size: 14px; color: var(--dim); }
+.episode-list .ep-s.ok { color: var(--ok); }
+.episode-list .ep-s.warn { color: var(--warn); }
+.episode-list button { grid-column: 2 / -1; justify-self: start; min-height: 40px; padding: 8px 10px; margin-left: -10px; font-size: 15px; }
+@media (min-width: 760px) {
+  .episode-list li { grid-template-columns: 32px minmax(0, 1fr) auto auto; }
+  .episode-list button { grid-column: auto; margin: 0; }
+}
 .empty { padding: 40px 0; max-width: 46ch; }
 .empty h2 { font-family: var(--display); font-size: 32px; line-height: 1; margin-bottom: 10px; }
 

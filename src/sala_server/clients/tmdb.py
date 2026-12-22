@@ -90,3 +90,81 @@ class TmdbClient:
             genres=[g["name"] for g in data.get("genres", [])],
         )
         return movie
+
+    # -- series ----------------------------------------------------------------------------------
+
+    def _tv_summary(self, item: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "kind": "tv",
+            "tmdbId": item["id"],
+            "title": item.get("name") or item.get("original_name") or "",
+            "originalTitle": item.get("original_name") or "",
+            "year": _year(item.get("first_air_date")),
+            "originalLanguage": item.get("original_language"),
+            "overview": item.get("overview") or "",
+            "posterUrl": self.poster(item.get("poster_path")),
+            "backdropUrl": self.poster(item.get("backdrop_path"), "w1280"),
+        }
+
+    async def search_all(self, key: str, query: str, language: str, page: int = 1) -> list[dict[str, Any]]:
+        """Films and series together, in TMDB's order; people are left out."""
+        data = await self._get(
+            key, "/search/multi", {"query": query, "language": language, "include_adult": "false", "page": str(page)}
+        )
+        results = []
+        for item in data.get("results", []):
+            if item.get("media_type") == "movie":
+                results.append({"kind": "movie", **self._summary(item)})
+            elif item.get("media_type") == "tv":
+                results.append(self._tv_summary(item))
+        return results
+
+    async def search_tv(self, key: str, query: str, language: str, page: int = 1) -> list[dict[str, Any]]:
+        data = await self._get(
+            key, "/search/tv", {"query": query, "language": language, "include_adult": "false", "page": str(page)}
+        )
+        return [self._tv_summary(item) for item in data.get("results", [])]
+
+    async def trending_tv(self, key: str, language: str) -> list[dict[str, Any]]:
+        data = await self._get(key, "/trending/tv/week", {"language": language})
+        return [self._tv_summary(item) for item in data.get("results", [])]
+
+    async def tv(self, key: str, tmdb_id: int, language: str) -> dict[str, Any]:
+        data = await self._get(key, f"/tv/{tmdb_id}", {"language": language, "append_to_response": "external_ids"})
+        show = self._tv_summary(data)
+        external = data.get("external_ids") or {}
+        show.update(
+            imdbId=external.get("imdb_id"),
+            tvdbId=external.get("tvdb_id"),
+            status=data.get("status"),
+            inProduction=bool(data.get("in_production")),
+            genres=[g["name"] for g in data.get("genres", [])],
+            seasons=[
+                {
+                    "season": s["season_number"],
+                    "name": s.get("name") or f"Stagione {s['season_number']}",
+                    "episodeCount": s.get("episode_count") or 0,
+                    "airDate": s.get("air_date"),
+                    "posterUrl": self.poster(s.get("poster_path")),
+                }
+                for s in data.get("seasons", [])
+                if s.get("season_number") is not None
+            ],
+        )
+        return show
+
+    async def season(self, key: str, tmdb_id: int, season: int, language: str) -> list[dict[str, Any]]:
+        """The episodes of one season, with their air date (None when not announced yet)."""
+        data = await self._get(key, f"/tv/{tmdb_id}/season/{season}", {"language": language})
+        return [
+            {
+                "episode": e["episode_number"],
+                "title": e.get("name") or "",
+                "airDate": e.get("air_date"),
+                "overview": e.get("overview") or "",
+                "stillUrl": self.poster(e.get("still_path"), "w300"),
+                "runtimeMinutes": e.get("runtime"),
+            }
+            for e in data.get("episodes", [])
+            if e.get("episode_number") is not None
+        ]

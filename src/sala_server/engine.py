@@ -58,6 +58,7 @@ class TorrentEngine(Protocol):
     async def add(self, link: str, save_path: Path) -> str: ...
     async def status(self, infohash: str) -> TorrentStatus | None: ...
     async def remove(self, infohash: str, delete_files: bool) -> None: ...
+    async def set_wanted_files(self, infohash: str, paths: set[str]) -> None: ...
     async def set_limits(self, download_kbps: int, upload_kbps: int) -> None: ...
     async def pause(self) -> None: ...
     async def resume(self) -> None: ...
@@ -192,6 +193,22 @@ class LibtorrentEngine:
             return
         flags = self.lt.session.delete_files if delete_files else 0
         await asyncio.to_thread(self.session.remove_torrent, handle, flags)
+
+    def _set_wanted_files(self, infohash: str, paths: set[str]) -> None:
+        handle = self.handles.get(infohash)
+        if handle is None or not handle.is_valid():
+            return
+        info = handle.torrent_file()
+        if info is None:
+            return
+        storage = info.layout() if hasattr(info, "layout") else info.files()
+        priorities = [4 if storage.file_path(i).replace("\\", "/") in paths else 0 for i in range(storage.num_files())]
+        if list(handle.get_file_priorities()) != priorities:
+            handle.prioritize_files(priorities)
+
+    async def set_wanted_files(self, infohash: str, paths: set[str]) -> None:
+        """Only these files of the torrent are received (the episodes asked for out of a season pack)."""
+        await asyncio.to_thread(self._set_wanted_files, infohash.lower(), paths)
 
     async def set_limits(self, download_kbps: int, upload_kbps: int) -> None:
         await asyncio.to_thread(

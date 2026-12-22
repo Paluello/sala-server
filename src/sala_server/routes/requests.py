@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Literal
 
 from fastapi import APIRouter
 from fastapi import Request as HttpRequest
@@ -12,8 +13,9 @@ from sqlalchemy import select, true
 from sse_starlette.sse import EventSourceResponse
 
 from sala_server.deps import ServicesDep, SessionDep, StreamUserDep, UserDep, WorkerDep, api_error
-from sala_server.models import Request, RequestState, User
+from sala_server.models import Episode, Request, RequestKind, RequestState, User
 from sala_server.routes.catalog import _movie, find_in_library
+from sala_server.routes.series import aired, alive_requests, library_of, load_season, load_show
 from sala_server.serialize import request_json
 from sala_server.worker import ActionError
 
@@ -22,8 +24,13 @@ router = APIRouter()
 
 class NewRequest(BaseModel):
     tmdb_id: int = Field(alias="tmdbId", gt=0)
+    # "movie" (the default, as before series existed) or "tv".
+    kind: Literal["movie", "tv"] = "movie"
     # True asks again for a film Jellyfin already has (a better copy): the old one goes to the trash.
     replace: bool = False
+    # Series: the season (none = every season that has missing episodes), and optionally only these episodes.
+    season: int | None = Field(default=None, ge=0, le=200)
+    episodes: list[int] | None = Field(default=None, max_length=500)
 
 
 class PickBody(BaseModel):
@@ -50,9 +57,15 @@ def _action_error(error: ActionError):
 async def create_request(
     body: NewRequest, services: ServicesDep, session: SessionDep, user: UserDep, worker: WorkerDep
 ) -> dict:
+    if body.kind == "tv":
+        return await _create_seasons(body, services, session, user, worker)
     existing = await session.scalar(
         select(Request)
-        .where(Request.tmdb_id == body.tmdb_id, Request.state.in_(RequestState.ALIVE))
+        .where(
+            Request.kind == RequestKind.MOVIE,
+            Request.tmdb_id == body.tmdb_id,
+            Request.state.in_(RequestState.ALIVE),
+        )
         .order_by(Request.id)
         .limit(1)
     )
@@ -79,6 +92,73 @@ async def create_request(
     await session.commit()
     worker.poke()
     return {"created": True, "request": request_json(request)}
+
+
+async def _create_seasons(
+    body: NewRequest, services: ServicesDep, session: SessionDep, user: User, worker: WorkerDep
+) -> dict:
+    """One request per season with the episodes that are out and not in Jellyfin yet."""
+    if not services.settings.series_enabled:
+        raise api_error(409, "series_not_configured", "Il server non ha una cartella per le serie")
+    show, _language = await load_show(services, session, body.tmdb_id)
+    found, have = await library_of(services, show)
+    alive = await alive_requests(session, body.tmdb_id)
+    seasons = [s for s in show["seasons"] if s["season"] > 0 and aired(s.get("airDate"))]
+    if body.season is not None:
+        seasons = [s for s in show["seasons"] if s["season"] == body.season]
+        if not seasons:
+            raise api_error(404, "not_found", "Stagione non trovata")
+    created: list[Request] = []
+    existing: list[Request] = []
+    for s in seasons:
+        number = s["season"]
+        if number in alive:
+            existing.append(alive[number])
+            continue
+        episodes = await load_season(services, session, body.tmdb_id, number)
+        wanted = [
+            e
+            for e in episodes
+            if aired(e.get("airDate"))
+            and e["episode"] not in have.get(number, set())
+            and (body.episodes is None or e["episode"] in body.episodes)
+        ]
+        if not wanted:
+            continue
+        request = Request(
+            user_id=user.id,
+            kind=RequestKind.SEASON,
+            tmdb_id=body.tmdb_id,
+            season=number,
+            imdb_id=show.get("imdbId"),
+            tvdb_id=show.get("tvdbId"),
+            title=show["title"],
+            original_title=show["originalTitle"],
+            year=show["year"],
+            original_language=show.get("originalLanguage"),
+            poster_url=s.get("posterUrl") or show.get("posterUrl"),
+            backdrop_url=show.get("backdropUrl"),
+            series_path=found.path if found else None,
+            episode_total=s.get("episodeCount") or len(episodes),
+            show_seasons=sum(1 for x in show["seasons"] if x["season"] > 0),
+            state=RequestState.QUEUED,
+            episodes=[
+                Episode(episode=e["episode"], title=e.get("title") or "", air_date=e.get("airDate")) for e in wanted
+            ],
+        )
+        session.add(request)
+        created.append(request)
+    if not created and not existing:
+        raise api_error(409, "already_in_library", "Hai già tutti gli episodi usciti")
+    await session.commit()
+    if created:
+        worker.poke()
+    every = created + existing
+    return {
+        "created": bool(created),
+        "request": request_json(every[0]),
+        "requests": [request_json(r) for r in every],
+    }
 
 
 @router.get("/requests")

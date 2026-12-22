@@ -435,9 +435,8 @@ class Worker(SeasonSteps):
         try:
             await self.services.jellyfin.refresh_movies()
             request.message = None
-            forget = getattr(self.services.jellyfin, "forget_index", None)
-            if forget:
-                forget()
+            if self.services.library:
+                self.services.library.forget()
         except Exception:
             request.message = "Jellyfin non ha risposto: il film comparirà alla prossima scansione"
         request.state = RequestState.READY

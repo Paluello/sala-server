@@ -19,7 +19,7 @@ from sala_server.config import Settings
 from sala_server.db import make_engine, make_sessionmaker, run_migrations
 from sala_server.engine import TorrentEngine
 from sala_server.events import EventBroker
-from sala_server.routes import auth, catalog, requests, series
+from sala_server.routes import auth, catalog, library, requests, series
 from sala_server.routes import settings as settings_routes
 from sala_server.services import Services
 from sala_server.vpn import VpnGuard
@@ -96,7 +96,7 @@ def create_app(
         message = str(first.get("msg", "Dati non validi")).removeprefix("Value error, ")
         return JSONResponse(status_code=422, content={"error": {"code": "invalid", "message": message}})
 
-    for module in (auth, settings_routes, catalog, series, requests):
+    for module in (auth, settings_routes, catalog, series, library, requests):
         app.include_router(module.router, prefix="/api/v1")
     if settings.web_dir.is_dir():
         app.mount("/", StaticFiles(directory=settings.web_dir, html=True), name="web")

@@ -13,6 +13,10 @@ const state = {
   trending: null,
   trendingTv: null,
   events: null,
+  library: null, // films already in Jellyfin, loaded on "I miei film"
+  libraryError: "",
+  libraryFilter: "",
+  libraryShown: 60,
 };
 
 const LANGUAGES = [
@@ -116,6 +120,7 @@ const ICONS = {
   close: ICON('<path d="M6 6l12 12M18 6 6 18"/>'),
   up: ICON('<path d="m6 15 6-6 6 6"/>', 18),
   down: ICON('<path d="m6 9 6 6 6-6"/>', 18),
+  tick: ICON('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 14),
   check: ICON('<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16 10"/>'),
 };
 
@@ -131,6 +136,8 @@ function signOut() {
   state.requests = [];
   state.requestsLoaded = false;
   state.trending = null;
+  state.library = null;
+  state.libraryFilter = "";
   localStorage.removeItem("sala.token");
   if (state.events) state.events.close();
   state.events = null;
@@ -314,7 +321,7 @@ function homeLive() {
 function posterGrid(results) {
   return `<div class="posters">${results
     .map(
-      (m) => `<a class="poster-link" href="${m.kind === "tv" ? "#/serie/" : "#/film/"}${m.tmdbId}"><div class="poster">${posterImage(m.posterUrl, m.title)}</div>
+      (m) => `<a class="poster-link" href="${m.kind === "tv" ? "#/serie/" : "#/film/"}${m.tmdbId}"><div class="poster">${posterImage(m.posterUrl, m.title)}${m.inLibrary ? `<span class="owned">${ICONS.tick}<span>Ce l'hai</span></span>` : ""}</div>
         <div class="t">${esc(m.title)}</div><div class="y">${[m.kind === "tv" ? "Serie" : "", m.year].filter(Boolean).map(esc).join(" · ")}</div></a>`,
     )
     .join("")}</div>`;
@@ -646,8 +653,10 @@ function rowItem(r) {
 }
 
 function mineList() {
-  if (!state.requests.filter((r) => r.group !== "cancelled").length)
+  if (!state.requests.filter((r) => r.group !== "cancelled").length) {
+    if (state.library?.length) return "";
     return `<div class="empty"><h2>Ancora niente</h2><p class="dim">Qui trovi i film e le serie che chiedi a Sala, mentre arrivano e quando sono in Jellyfin.</p><a class="button primary" href="#/">Cerca un film o una serie</a></div>`;
+  }
   return GROUPS.map(([key, title]) => {
     const items = byGroup(key);
     return items.length ? `<h2 class="section-title">${title} <span class="n">${items.length}</span></h2><ul class="rows">${items.map(rowItem).join("")}</ul>` : "";
@@ -658,6 +667,7 @@ async function mineScreen(pickId) {
   $app.innerHTML = shell(
     "mine",
     `<h1 class="page-title">I miei titoli</h1><div data-live="mine">${state.requestsLoaded ? mineList() : '<p class="loading">Carico…</p>'}</div>
+    <section id="library" aria-labelledby="library-title">${libraryBlock()}</section>
     <dialog class="sheet" id="copies" aria-labelledby="copies-title"></dialog>`,
   );
   bindShell();
@@ -683,10 +693,88 @@ async function mineScreen(pickId) {
       toast(error.message, true);
     }
   });
-  await loadRequests();
+  bindLibrary();
+  await Promise.all([loadRequests(), loadLibrary()]);
   if (currentRoute().name !== "mine") return;
   main.querySelector('[data-live="mine"]').innerHTML = mineList();
+  showLibrary();
   if (pickId) openCopies(Number(pickId));
+}
+
+// ---------- films already in Jellyfin ----------
+
+async function loadLibrary() {
+  try {
+    state.library = (await api("/library")).movies;
+    state.libraryError = "";
+  } catch (error) {
+    state.libraryError = error.message;
+  }
+}
+
+function libraryMatches() {
+  const words = state.libraryFilter.toLocaleLowerCase("it").split(/\s+/).filter(Boolean);
+  if (!words.length) return state.library;
+  return state.library.filter((m) => {
+    const text = `${m.name} ${m.year || ""}`.toLocaleLowerCase("it");
+    return words.every((w) => text.includes(w));
+  });
+}
+
+function libraryCard(m) {
+  const img = m.hasPoster
+    ? `<img src="${API}/library/${encodeURIComponent(m.jellyfinId)}/poster?token=${encodeURIComponent(state.token)}" alt="" loading="lazy" decoding="async">`
+    : `<span class="no-img">${esc(m.name)}</span>`;
+  const inner = `<div class="poster">${img}</div><div class="t">${esc(m.name)}</div>${m.year ? `<div class="y">${esc(m.year)}</div>` : ""}`;
+  return m.tmdbId ? `<a class="poster-link" href="#/film/${m.tmdbId}">${inner}</a>` : `<div class="poster-link">${inner}</div>`;
+}
+
+function libraryGrid() {
+  const found = libraryMatches();
+  if (!found.length) return `<p class="dim">Nessun tuo film corrisponde a “${esc(state.libraryFilter)}”.</p>`;
+  const shown = found.slice(0, state.libraryShown);
+  const more = found.length - shown.length;
+  return `${`<div class="posters">${shown.map(libraryCard).join("")}</div>`}${
+    more > 0 ? `<button type="button" class="more" id="library-more">Mostra altri ${Math.min(more, 60)} di ${more}</button>` : ""
+  }`;
+}
+
+function libraryBlock() {
+  if (state.libraryError)
+    return `<h2 class="section-title" id="library-title">In Jellyfin</h2><p class="notice bad">${esc(state.libraryError)}</p>`;
+  if (!state.library) return `<h2 class="section-title" id="library-title">In Jellyfin</h2><p class="loading">Leggo i tuoi film…</p>`;
+  if (!state.library.length)
+    return `<h2 class="section-title" id="library-title">In Jellyfin</h2><p class="dim">Jellyfin non ha ancora film nelle sue librerie.</p>`;
+  const n = state.library.length;
+  return `<h2 class="section-title" id="library-title">In Jellyfin <span class="n">${n === 1 ? "un film" : `${n} film`}</span></h2>
+    <p class="dim library-note">Sala non riscarica questi film: se ne cerchi uno, ti dice che ce l'hai già.</p>
+    ${n > 12 ? `<form class="search library-search" role="search" id="library-search">${ICONS.search}<label for="lq" class="sr">Cerca tra i tuoi film</label><input id="lq" type="search" placeholder="Cerca tra i tuoi film" value="${esc(state.libraryFilter)}" autocomplete="off" enterkeyhint="search"></form>` : ""}
+    <div id="library-grid">${libraryGrid()}</div>`;
+}
+
+function showLibrary() {
+  const box = document.getElementById("library");
+  if (box) box.innerHTML = libraryBlock();
+}
+
+function bindLibrary() {
+  const box = document.getElementById("library");
+  box.addEventListener("input", (event) => {
+    if (event.target.id !== "lq") return;
+    state.libraryFilter = event.target.value;
+    state.libraryShown = 60;
+    document.getElementById("library-grid").innerHTML = libraryGrid();
+  });
+  box.addEventListener("submit", (event) => {
+    event.preventDefault();
+    document.getElementById("lq")?.blur();
+  });
+  box.addEventListener("click", (event) => {
+    if (event.target.closest("#library-more")) {
+      state.libraryShown += 60;
+      document.getElementById("library-grid").innerHTML = libraryGrid();
+    }
+  });
 }
 
 function copyQuality(c) {

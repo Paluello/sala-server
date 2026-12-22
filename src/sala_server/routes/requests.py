@@ -12,10 +12,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, true
 from sse_starlette.sse import EventSourceResponse
 
-from sala_server.clients.jellyfin import JellyfinError
 from sala_server.deps import ServicesDep, SessionDep, StreamUserDep, UserDep, WorkerDep, api_error
 from sala_server.models import Episode, Request, RequestKind, RequestState, User
-from sala_server.routes.catalog import _movie
+from sala_server.routes.catalog import _movie, find_in_library
 from sala_server.routes.series import aired, alive_requests, library_of, load_season, load_show
 from sala_server.serialize import request_json
 from sala_server.worker import ActionError
@@ -73,12 +72,7 @@ async def create_request(
     if existing:
         return {"created": False, "request": request_json(existing)}
     movie, _prefs = await _movie(services, session, body.tmdb_id)
-    try:
-        found = await services.jellyfin.find_movie(
-            body.tmdb_id, movie.get("imdbId"), [movie["title"], movie["originalTitle"]], movie["year"]
-        )
-    except JellyfinError:
-        found = None
+    found = await find_in_library(services, movie)
     if found and not body.replace:
         raise api_error(409, "already_in_library", "Questo film è già in Jellyfin")
     request = Request(

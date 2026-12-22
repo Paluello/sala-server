@@ -6,7 +6,7 @@ import UIKit
 #endif
 
 /// Demo mode for screenshots: `-SalaDemo` opens the app with an invented library and no server.
-/// `-SalaDemoRoute home|all|movie|settings|login` picks the screen, `-SalaDemoWall left|right` a wall of the hall.
+/// `-SalaDemoRoute home|all|movie|settings|login|connection|pair` picks the screen, `-SalaDemoWall left|right` a wall of the hall.
 enum Demo {
     static let arguments = ProcessInfo.processInfo.arguments
     static let isOn = arguments.contains("-SalaDemo")
@@ -16,6 +16,9 @@ enum Demo {
         guard let i = arguments.firstIndex(of: flag), i + 1 < arguments.count else { return nil }
         return arguments[i + 1]
     }
+
+    /// Pretends to be outside, connected through the bridge: `-SalaDemoAway`.
+    static let isAway = arguments.contains("-SalaDemoAway")
 
     /// Opens the player at once, for screenshots of its controls: `-SalaDemoRoute player`.
     static var plays: Bool { route == "player" }

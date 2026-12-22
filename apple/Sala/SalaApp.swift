@@ -1,4 +1,5 @@
 import AVFoundation
+import SalaKit
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -76,12 +77,30 @@ final class SalaDelegate: NSObject, UIApplicationDelegate {
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        if model.session == nil {
-            LoginView()
-        } else {
-            MainView()
+        @Bindable var model = model
+        Group {
+            if Demo.isOn, Demo.route == "connection" {
+                NavigationStack { ConnectionView() }
+            } else if Demo.isOn, Demo.route == "pair" {
+                NavigationStack { PairView() }
+            } else if model.homeSession == nil {
+                LoginView()
+            } else {
+                MainView()
+            }
+        }
+        .sheet(item: $model.invite) { invite in
+            NavigationStack { PairView(invite: invite) }
+        }
+        // The QR of Sala-server's /pair page, read with the Camera.
+        .onOpenURL { url in
+            if let invite = SalaBridge.PairInvite(url.absoluteString) { model.invite = invite }
+        }
+        .onChange(of: phase) { old, new in
+            if new == .active, !Demo.isOn { model.cameBack() }
         }
     }
 }

@@ -24,6 +24,12 @@ final class Downloads {
     @ObservationIgnored private var tasks: [String: URLSessionDownloadTask] = [:]
     @ObservationIgnored private let root: URL
     @ObservationIgnored private var session: URLSession!
+    /// Through the bridge: iOS cannot carry these with the app closed, because the way home is inside the app.
+    @ObservationIgnored private var bridgeSession: URLSession!
+    @ObservationIgnored private var onBridge: Set<String> = []
+    /// Films stopped halfway with the app closed, to pick up from there.
+    @ObservationIgnored private var halfway: [String: Data] = [:]
+    var usesBridge: Bool { !onBridge.isEmpty }
 
     var ready: [SavedFilm] { films.filter(\.finished) }
     var usedBytes: Int64 { ready.reduce(0) { $0 + $1.bytes } }
@@ -52,7 +58,12 @@ final class Downloads {
         config.sessionSendsLaunchEvents = true
         // A conversion can keep us waiting before the first bytes.
         config.timeoutIntervalForRequest = 300
-        session = URLSession(configuration: config, delegate: DownloadDelegate(root: root), delegateQueue: nil)
+        let delegate = DownloadDelegate(root: root)
+        session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        let bridge = URLSessionConfiguration.default
+        bridge.timeoutIntervalForRequest = 300
+        bridge.urlCache = nil
+        bridgeSession = URLSession(configuration: bridge, delegate: delegate, delegateQueue: nil)
         session.getAllTasks { all in
             let running = all.compactMap { $0 as? URLSessionDownloadTask }
             Task { @MainActor in Downloads.shared.adopt(running) }
@@ -85,8 +96,9 @@ final class Downloads {
     func start(_ movie: Movie, quality: StreamQuality, model: AppModel) async {
         problems[movie.id] = nil
         do {
-            guard let session = model.session, let client = model.client else { return }
-            let full = movie.mediaSources?.isEmpty == false ? movie : try await client.movie(userId: session.userId, id: movie.id)
+            guard let signedIn = model.session, let client = model.client else { return }
+            let full = movie.mediaSources?.isEmpty == false ? movie : try await client.movie(userId: signedIn.userId, id: movie.id)
+            let session = model.session ?? signedIn, away = model.link.isAway
             guard let source = full.mediaSources?.first else { throw AppModel.NoFile() }
             if let needed = source.expectedBytes(quality: quality, seconds: full.durationSeconds),
                let free = try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
@@ -105,7 +117,8 @@ final class Downloads {
             var request = URLRequest(url: JellyfinURLs.download(session: session, deviceId: model.identity.deviceId, itemId: movie.id, source: source,
                                                                 quality: quality, playSessionId: UUID().uuidString, audioStreamIndex: audio))
             request.allowsCellularAccess = onCellular
-            let task = self.session.downloadTask(with: request)
+            let task = (away ? bridgeSession : self.session).downloadTask(with: request)
+            if away { onBridge.insert(movie.id) }
             task.taskDescription = movie.id
             task.countOfBytesClientExpectsToReceive = film.bytes > 0 ? film.bytes : NSURLSessionTransferSizeUnknown
             tasks[movie.id] = task
@@ -133,6 +146,8 @@ final class Downloads {
 
     func remove(_ id: String) {
         tasks.removeValue(forKey: id)?.cancel()
+        onBridge.remove(id)
+        halfway[id] = nil
         progress[id] = nil
         problems[id] = nil
         films.removeAll { $0.id == id }
@@ -149,6 +164,21 @@ final class Downloads {
         save(films[i])
     }
 
+    /// The bridge is open again: films stopped halfway go on from where they were.
+    func goOn(away: Bool) {
+        guard away else { return }
+        for (id, data) in halfway where tasks[id] == nil {
+            halfway[id] = nil
+            let task = bridgeSession.downloadTask(withResumeData: data)
+            task.taskDescription = id
+            tasks[id] = task
+            onBridge.insert(id)
+            problems[id] = nil
+            progress[id] = progress[id] ?? 0
+            task.resume()
+        }
+    }
+
     // MARK: - From the delegate
 
     fileprivate func received(_ id: String, bytes: Int64, of total: Int64) {
@@ -163,11 +193,20 @@ final class Downloads {
         update(id) { $0.finished = true; $0.bytes = bytes }
         progress[id] = nil
         tasks[id] = nil
+        onBridge.remove(id)
     }
 
-    fileprivate func failed(_ id: String, _ message: String) {
+    fileprivate func failed(_ id: String, _ message: String, resume: Data? = nil) {
         guard film(id) != nil else { return }
         tasks[id] = nil
+        if onBridge.remove(id) != nil {
+            halfway[id] = resume
+            problems[id] = resume == nil
+                ? "Il download si è interrotto. Fuori casa tieni Sala aperta finché non finisce."
+                : "In pausa. Riprende con Sala aperta e casa raggiungibile."
+            progress[id] = nil
+            return
+        }
         progress[id] = nil
         problems[id] = message
     }
@@ -247,7 +286,8 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unc
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, let id = task.taskDescription, (error as? URLError)?.code != .cancelled else { return }
-        Task { @MainActor in Downloads.shared.failed(id, "Il download si è interrotto.") }
+        let resume = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
+        Task { @MainActor in Downloads.shared.failed(id, "Il download si è interrotto.", resume: resume) }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
@@ -292,7 +332,7 @@ struct DownloadButton: View {
                 Button(label(quality)) { Task { await downloads.start(movie, quality: quality, model: model) } }
             }
         } message: {
-            Text("Originale è il file così com'è. Le altre le prepara Jellyfin mentre scarichi: occupano meno, ma il NAS lavora e tengono una sola lingua.")
+            Text("Originale è il file così com'è. Le altre le prepara Jellyfin mentre scarichi: occupano meno, ma il NAS lavora e tengono una sola lingua." + (model.link.isAway ? "\n\nSei fuori casa: il download va avanti solo con Sala aperta." : ""))
         }
         .confirmationDialog(downloads.progress[movie.id] == nil ? "Film scaricato" : "Download in corso", isPresented: $removing, titleVisibility: .visible) {
             Button(downloads.progress[movie.id] == nil ? "Elimina da questo dispositivo" : "Interrompi il download", role: .destructive) {

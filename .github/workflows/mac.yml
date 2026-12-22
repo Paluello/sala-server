@@ -28,11 +28,11 @@ permissions:
 
 jobs:
   mac:
-    # I Mac con chip Apple di GitHub sono spesso occupati: si prova anche su quelli Intel, e basta che uno riesca.
+    # L'app è solo per chip Apple, come iroh. Una macchina Intel la compila ma non la apre: serve se le altre sono occupate.
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.version != '' && format('["{0}"]', inputs.os) || '["macos-26", "macos-26-intel"]') }}
+        os: ${{ fromJSON(inputs.version != '' && format('["{0}"]', inputs.os) || '["macos-26"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -51,7 +51,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: apple/pacchetti
-          key: vlckit-3.6.0
+          key: vlckit-3.6.0-iroh-1.2.0
+          restore-keys: vlckit-3.6.0
       - name: Build
         working-directory: apple
         run: |
@@ -61,9 +62,10 @@ jobs:
               -derivedDataPath build -clonedSourcePackagesDirPath pacchetti -skipPackagePluginValidation "${@:2}" build > "build-$1.log" 2>&1 \
               || { grep -E "error:" "build-$1.log" | sort -u | head -100; tail -5 "build-$1.log"; exit 1; }
           }
-          build Debug ONLY_ACTIVE_ARCH=YES ARCHS=$(uname -m)
+          build Debug ONLY_ACTIVE_ARCH=NO
           if [ -n "${{ inputs.version }}" ]; then build Release; fi
       - name: Screenshots in demo mode
+        if: runner.arch == 'ARM64'
         working-directory: apple
         run: |
           mkdir -p docs/screens/mac
@@ -106,6 +108,8 @@ jobs:
           demo in-arrivo -SalaDemoRoute requests
           demo impostazioni -SalaDemoRoute settings
           demo accesso -SalaDemoRoute login
+          demo connessione -SalaDemoRoute connection -SalaDemoAway YES
+          demo abbina -SalaDemoRoute pair
           rm -f docs/screens/mac/scarto.png
           ls ~/Library/Logs/DiagnosticReports 2>/dev/null | head
       - name: Package
@@ -135,5 +139,5 @@ jobs:
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git add apple/docs/screens/mac 2>/dev/null || exit 0
           git commit -m "Schermate Sala per Mac (modalità demo)" || exit 0
-          git pull --no-rebase --no-edit -X ours   # le due macchine scrivono le stesse schermate
+          git pull --no-rebase --no-edit -X ours
           git push

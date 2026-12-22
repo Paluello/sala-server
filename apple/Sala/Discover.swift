@@ -269,6 +269,15 @@ struct ServerConnectView: View {
                 FormButton(title: working ? "Mi collego…" : "Collega", working: working, action: connect)
                     .disabled(working || address.isEmpty)
             }
+            Section {
+                NavigationLink {
+                    PairView()
+                } label: {
+                    SettingsLabel("Collega con il \(PairView.codeName)", icon: "qrcode.viewfinder", color: .gray)
+                }
+            } footer: {
+                Text("Funziona da qualunque rete, anche fuori casa.")
+            }
         }
         .onAppear { if address.isEmpty { address = model.suggestedServerAddress } }
     }

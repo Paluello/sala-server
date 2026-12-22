@@ -9,7 +9,15 @@ import UIKit
 @MainActor
 @Observable
 final class AppModel {
-    private(set) var session: JellyfinSession?
+    /// The person signed in, with Jellyfin's address at home. Saved like this.
+    private(set) var homeSession: JellyfinSession?
+    /// The same one at the address that answers now: away from home, this device's end of the bridge.
+    var session: JellyfinSession? {
+        guard let home = homeSession, let away = link.jellyfin else { return homeSession }
+        return home.with(baseURL: away)
+    }
+    /// The way home: direct, or through Sala-server's iroh bridge.
+    let link = HomeLink()
     private(set) var client: JellyfinClient?
     let identity: ClientIdentity
     private let store = SessionStore(secrets: KeychainSecretStore())
@@ -21,6 +29,14 @@ final class AppModel {
     var quality: StreamQuality {
         didSet { UserDefaults.standard.set(quality.rawValue, forKey: "quality") }
     }
+
+    /// "Qualità automatica fuori casa": the speed is measured before each film.
+    var autoQualityAway: Bool { didSet { UserDefaults.standard.set(autoQualityAway, forKey: "autoQualityAway") } }
+
+    /// A sala://pair link opened from the Camera, waiting for its sheet.
+    var invite: SalaBridge.PairInvite?
+    /// First sign-in from outside: where Jellyfin and Sala-server answer through the bridge just paired.
+    private(set) var awaySignIn: (jellyfin: URL, server: URL)?
 
     /// Bumped after playback stops, so lists reload their "continua a guardare" state.
     var libraryVersion = 0
@@ -85,21 +101,50 @@ final class AppModel {
             defaults.set(deviceId, forKey: "deviceId")
         }
         quality = StreamQuality(rawValue: defaults.string(forKey: "quality") ?? "") ?? .original
+        autoQualityAway = defaults.object(forKey: "autoQualityAway") as? Bool ?? true
         aroundHall = defaults.bool(forKey: "aroundHall")
         hallFollows = defaults.object(forKey: "hallFollows") as? Bool ?? true
         identity = ClientIdentity(deviceName: UIDevice.current.model, deviceId: deviceId, appVersion: Self.appVersion)
         if Demo.isOn {
             if Demo.route == "discover", Self.isPhone { tab = .all; adding = true }
             if Demo.route != "login" {
-                session = Demo.session
+                homeSession = Demo.session
                 client = JellyfinClient(session: Demo.session, identity: identity, transport: DemoTransport())
                 salaServer = Demo.serverSession
                 serverClient = SalaServerClient(session: Demo.serverSession, transport: DemoTransport())
             }
-        } else if let saved = store.load() {
-            use(saved)
-            if let server = serverStore.load() { useServer(server) }
+            return
         }
+        link.identity = identity
+        link.isBusy = { [weak self] in self?.playing?.isAway == true || Downloads.shared.usesBridge }
+        link.onChange = { [weak self] in
+            guard let self else { return }
+            libraryVersion += 1
+            requestsVersion += 1
+            Downloads.shared.goOn(away: link.isAway)
+        }
+        if let saved = store.load() {
+            let server = serverStore.load()
+            if let server { useServer(server) }
+            use(saved)
+        }
+    }
+
+    /// Back in front after a while: the network may be another one, and iOS closes the bridge of a sleeping app.
+    func cameBack() {
+        link.check()
+        Task {
+            // Meanwhile the connections cut by iOS have said so.
+            try? await Task.sleep(for: .seconds(3))
+            Downloads.shared.goOn(away: link.isAway)
+        }
+    }
+
+    /// The servers' answers, whichever way they come. A request that finds nobody makes Sala look for another way.
+    private var transport: HTTPTransport {
+        RetryingTransport(RoutedTransport(URLSessionTransport(), table: link.routes) { [weak link = self.link] in
+            Task { @MainActor in link?.trouble() }
+        })
     }
 
     func login(address: String, username: String, password: String) async throws {
@@ -116,18 +161,75 @@ final class AppModel {
         use(session)
     }
 
+    /// Signs in through the bridge opened by `pair`, when Jellyfin's address at home is not known.
+    func loginAway(username: String, password: String) async throws {
+        guard let away = awaySignIn else { throw SalaError.serverUnreachable }
+        let transport = RetryingTransport(URLSessionTransport())
+        let (client, _) = try await JellyfinClient.connect(input: away.jellyfin.absoluteString, identity: identity, transport: transport)
+        let signedIn = try await client.authenticate(username: username, password: password)
+        let server = try? await SalaServerClient.connect(input: away.server.absoluteString, jellyfinToken: signedIn.accessToken, transport: transport)
+        // The bridge's local addresses mean nothing tomorrow: stand-ins are saved.
+        let session = signedIn.with(baseURL: .jellyfinStandIn)
+        try? store.save(session)
+        if let server {
+            let kept = server.with(baseURL: .serverStandIn)
+            try? serverStore.save(kept)
+            useServer(kept)
+        }
+        awaySignIn = nil
+        use(session)
+    }
+
+    /// The QR or the code of Sala-server's /pair page: works from any network.
+    func pair(_ invite: SalaBridge.PairInvite) async throws {
+        let away = try await link.pair(invite)
+        guard let homeSession else {
+            awaySignIn = away
+            return
+        }
+        if salaServer == nil {
+            let server = try await SalaServerClient.connect(input: away.server.absoluteString, jellyfinToken: homeSession.accessToken,
+                                                            transport: RetryingTransport(URLSessionTransport()))
+            let kept = server.with(baseURL: .serverStandIn)
+            try? serverStore.save(kept)
+            useServer(kept)
+        }
+        link.follow(home: homeSession, server: salaServer)
+    }
+
+    /// Back to the sign-in with an address.
+    func leaveAwaySignIn() {
+        awaySignIn = nil
+        Task { await link.forget() }
+    }
+
+    struct OtherServer: LocalizedError { var errorDescription: String? { "A questo indirizzo risponde un altro Jellyfin, non il tuo." } }
+
+    /// Impostazioni › Connessione: Jellyfin's address at home, when it is missing or has changed.
+    func setHomeAddress(_ input: String) async throws {
+        guard let homeSession else { return }
+        let (client, info) = try await JellyfinClient.connect(input: input, identity: identity, transport: RetryingTransport(URLSessionTransport()))
+        guard info.id == homeSession.serverId else { throw OtherServer() }
+        let moved = homeSession.with(baseURL: client.baseURL)
+        try? store.save(moved)
+        use(moved)
+    }
+
     func logout() {
         try? store.clear()
-        session = nil
+        homeSession = nil
         client = nil
+        awaySignIn = nil
         disconnectServer()
+        link.follow(home: nil, server: nil)
+        Task { await link.forget() }
     }
 
     // MARK: - Sala-server (optional): search and ask for new films.
 
     /// Where Sala-server probably is: the Jellyfin host on port 8585.
     var suggestedServerAddress: String {
-        guard let url = session?.baseURL, let host = url.host else { return "" }
+        guard let url = homeSession?.baseURL, !url.isStandIn, let host = url.host else { return "" }
         return "\(url.scheme ?? "http")://\(host):8585"
     }
 
@@ -136,22 +238,28 @@ final class AppModel {
         let server = try await SalaServerClient.connect(input: address, jellyfinToken: session.accessToken, transport: RetryingTransport(URLSessionTransport()))
         try? serverStore.save(server)
         useServer(server)
+        link.follow(home: homeSession, server: server)
     }
 
     func disconnectServer() {
         try? serverStore.clear()
         salaServer = nil
         serverClient = nil
+        guard let homeSession else { return }
+        link.follow(home: homeSession, server: nil)
+        // Without a home address the bridge is the only way to Jellyfin: it stays.
+        if !homeSession.baseURL.isStandIn { Task { await link.forget() } }
     }
 
     private func useServer(_ server: SalaServerSession) {
         salaServer = server
-        serverClient = SalaServerClient(session: server, transport: RetryingTransport(URLSessionTransport()))
+        serverClient = SalaServerClient(session: server, transport: transport)
     }
 
     private func use(_ session: JellyfinSession) {
-        self.session = session
-        self.client = JellyfinClient(session: session, identity: identity, transport: RetryingTransport(URLSessionTransport()))
+        homeSession = session
+        client = JellyfinClient(session: session, identity: identity, transport: transport)
+        link.follow(home: session, server: salaServer)
     }
 
     var isDemo: Bool { Demo.isOn }
@@ -220,8 +328,31 @@ final class AppModel {
         }
         let full = movie.mediaSources?.isEmpty == false ? movie : try await client.movie(userId: session.userId, id: movie.id)
         guard let source = full.mediaSources?.first else { throw NoFile() }
-        return PlaybackRequest(movie: full, source: source, session: session, deviceId: identity.deviceId,
-                               startSeconds: full.canResume && !fromStart ? full.resumeSeconds : 0, quality: quality)
+        let start = full.canResume && !fromStart ? full.resumeSeconds : 0
+        // The way may have changed while Jellyfin answered.
+        let current = self.session ?? session
+        guard link.isAway else {
+            return PlaybackRequest(movie: full, source: source, session: current, deviceId: identity.deviceId, startSeconds: start, quality: quality)
+        }
+        let relay = link.path?.isRelay == true
+        guard autoQualityAway else {
+            return PlaybackRequest(movie: full, source: source, session: current, deviceId: identity.deviceId, startSeconds: start,
+                                   quality: quality, isAway: true)
+        }
+        let speed = await link.speed()
+        try Task.checkCancellation()
+        let choice = AwayQuality.choose(speed: speed, film: source.averageBitrate(seconds: full.durationSeconds), relay: relay, preferred: quality)
+        return PlaybackRequest(movie: full, source: source, session: current, deviceId: identity.deviceId, startSeconds: start,
+                               quality: choice.quality, isAway: true, notice: Self.notice(choice, relay: relay, preferred: quality))
+    }
+
+    /// What the player says for a moment when it starts lighter than asked.
+    static func notice(_ choice: AwayQuality, relay: Bool, preferred: StreamQuality) -> String? {
+        if choice.isTight { return "La connessione con casa è molto lenta: se il film si ferma, scaricalo prima di guardarlo." }
+        guard choice.quality != preferred else { return nil }
+        return relay
+            ? "Qualità \(choice.quality.label): il collegamento con casa passa da un relay."
+            : "Qualità \(choice.quality.label), adatta alla connessione di adesso."
     }
 
     /// Opens the player. Coming from the hall there is no slide-up: the camera has already walked to the screen.
@@ -242,7 +373,10 @@ final class AppModel {
 
     func message(for error: Error) -> String {
         if case .serverUnreachable? = error as? SalaError {
-            if session?.baseURL.isTailscale == true {
+            if link.info != nil {
+                return "Non riesco a raggiungere casa. Controlla la rete di questo dispositivo e che il NAS sia acceso."
+            }
+            if homeSession?.baseURL.isTailscale == true {
                 return "Non riesco a raggiungere il server. Controlla che Tailscale sia attivo su questo dispositivo e sul NAS."
             }
             #if os(macOS)

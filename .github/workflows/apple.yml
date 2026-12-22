@@ -33,6 +33,24 @@ jobs:
         working-directory: apple/Packages/SalaKit
         run: swift test
 
+  # Il ponte iroh dell'app contro quello vero di Sala-server, passando da un Jellyfin finto.
+  ponte:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Test del ponte
+        run: |
+          set -o pipefail
+          # libtorrent non ha una versione per ogni Mac, e il ponte non la usa.
+          uv sync --frozen --python 3.13 --no-install-package libtorrent
+          .venv/bin/python apple/ProvaPonte/server.py "$RUNNER_TEMP/ponte.json" > "$RUNNER_TEMP/ponte.log" 2>&1 &
+          trap "kill $!" EXIT
+          for _ in $(seq 40); do [ -s "$RUNNER_TEMP/ponte.json" ] && break; sleep 1; done
+          cd apple/ProvaPonte
+          PONTE="$RUNNER_TEMP/ponte.json" swift test 2>&1 | grep -v "^\[" || { cat "$RUNNER_TEMP/ponte.log"; exit 1; }
+
   ipa:
     runs-on: macos-26
     timeout-minutes: 40
@@ -189,6 +207,8 @@ jobs:
             phone iphone-in-arrivo -SalaDemoRoute requests
             phone iphone-impostazioni -SalaDemoRoute settings
             phone iphone-accesso -SalaDemoRoute login
+            phone iphone-connessione -SalaDemoRoute connection -SalaDemoAway
+            phone iphone-abbina -SalaDemoRoute pair
           } > iphone.log 2>&1 &
           pad scarto -SalaDemoRoute home
           pad home-verticale -SalaDemoRoute home
@@ -211,6 +231,9 @@ jobs:
           pad in-arrivo -SalaDemoRoute requests
           pad impostazioni -SalaDemoRoute settings
           pad accesso -SalaDemoRoute login
+          pad connessione -SalaDemoRoute connection -SalaDemoAway
+          pad abbina -SalaDemoRoute pair
+          pad player-fuori-casa -SalaDemoRoute player -SalaDemoAway
           pad aggiungi-ricerca -SalaDemoRoute discover -SalaDemoSearch faro
           wait
           rm -f docs/screens/scarto.png docs/screens/scarto-iphone.png docs/screens/scheda-nuovo.png

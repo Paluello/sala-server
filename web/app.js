@@ -1,4 +1,4 @@
-/* Sala-server web page: find a film, follow it until it is in Jellyfin, set up the server. Plain JS, no build step. */
+/* Sala-server web page: find a film or a series, follow it until it is in Jellyfin, set up the server. Plain JS, no build step. */
 "use strict";
 
 const API = "/api/v1";
@@ -11,7 +11,12 @@ const state = {
   requests: [],
   requestsLoaded: false,
   trending: null,
+  trendingTv: null,
   events: null,
+  library: null, // films already in Jellyfin, loaded on "I miei film"
+  libraryError: "",
+  libraryFilter: "",
+  libraryShown: 60,
 };
 
 const LANGUAGES = [
@@ -115,6 +120,7 @@ const ICONS = {
   close: ICON('<path d="M6 6l12 12M18 6 6 18"/>'),
   up: ICON('<path d="m6 15 6-6 6 6"/>', 18),
   down: ICON('<path d="m6 9 6 6 6-6"/>', 18),
+  tick: ICON('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 14),
   check: ICON('<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16 10"/>'),
 };
 
@@ -130,6 +136,8 @@ function signOut() {
   state.requests = [];
   state.requestsLoaded = false;
   state.trending = null;
+  state.library = null;
+  state.libraryFilter = "";
   localStorage.removeItem("sala.token");
   if (state.events) state.events.close();
   state.events = null;
@@ -163,6 +171,14 @@ async function loadRequests() {
 }
 
 const byGroup = (group) => state.requests.filter((r) => r.group === group);
+const isSeason = (r) => r.kind === "season";
+const requestLink = (r) => (isSeason(r) ? `#/serie/${r.tmdbId}` : `#/film/${r.tmdbId}`);
+const requestTitle = (r) => (isSeason(r) ? `${r.title} · ${r.label}` : r.title);
+function seasonProgress(r) {
+  const parts = [`${r.episodesReady} di ${r.episodeCount} episodi pronti`];
+  if (r.episodesMissing) parts.push(`${r.episodesMissing} non trovati`);
+  return parts.join(", ");
+}
 const activeCount = () => byGroup("choose").length + byGroup("coming").length;
 
 let liveTimer = null;
@@ -177,6 +193,7 @@ function refreshLive() {
       if (box.dataset.live === "home" && route.name === "home") box.innerHTML = homeLive();
       if (box.dataset.live === "mine" && route.name === "mine") box.innerHTML = mineList();
       if (box.dataset.live === "film" && route.name === "film") box.innerHTML = filmLive(Number(route.arg));
+      if (box.dataset.live === "series" && route.name === "series") box.innerHTML = seriesLive(Number(route.arg));
       if (box.dataset.live === "rail") box.innerHTML = railNow();
     });
     const count = activeCount();
@@ -193,7 +210,7 @@ function shell(active, content, { film = false } = {}) {
   const count = activeCount();
   const links = [
     ["#/", "home", "search", "Cerca"],
-    ["#/miei", "mine", "films", "I miei film"],
+    ["#/miei", "mine", "films", "I miei titoli"],
     ...(state.user?.isAdmin ? [["#/impostazioni", "settings", "settings", "Impostazioni"]] : []),
   ];
   const current = (key) => (active === key ? 'aria-current="page"' : "");
@@ -284,10 +301,11 @@ function screenCard(r) {
   const bits = choose
     ? ["Nessuna copia va bene da sola: scegli tu"]
     : [r.message || "In arrivo", downloading ? speed(r.downloadRate) : "", downloading ? timeLeft(r) : ""];
-  return `<a class="screen${choose ? " choose" : ""}${r.backdropUrl ? "" : " no-art"}" href="${choose ? `#/miei/scegli/${r.id}` : `#/film/${r.tmdbId}`}">
+  if (isSeason(r) && !choose && r.episodesReady) bits.splice(1, 0, seasonProgress(r));
+  return `<a class="screen${choose ? " choose" : ""}${r.backdropUrl ? "" : " no-art"}" href="${choose ? `#/miei/scegli/${r.id}` : requestLink(r)}">
     ${r.backdropUrl ? `<img src="${esc(r.backdropUrl)}" alt="" loading="lazy">` : ""}
     ${downloading ? `<span class="pct">${percent(r)}</span>` : ""}
-    <span class="body"><span class="title display">${esc(r.title)}</span>
+    <span class="body"><span class="title display">${esc(requestTitle(r))}</span>
       <span class="state">${bits.filter(Boolean).map((b) => `<span>${esc(b)}</span>`).join("")}</span></span>
     ${choose ? "" : `<span class="line" role="progressbar" aria-label="Avanzamento di ${esc(r.title)}" aria-valuenow="${Math.round(r.progress * 100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${(r.progress * 100).toFixed(1)}%"></i></span>`}
   </a>`;
@@ -296,15 +314,15 @@ function screenCard(r) {
 function homeLive() {
   const live = [...byGroup("choose"), ...byGroup("coming")];
   if (!live.length) return "";
-  return `<h2 class="section-title">In arrivo <span class="n">${live.length === 1 ? "un film" : `${live.length} film`}</span></h2>
+  return `<h2 class="section-title">In arrivo <span class="n">${live.length}</span></h2>
     <div class="marquee">${live.map(screenCard).join("")}</div>`;
 }
 
 function posterGrid(results) {
   return `<div class="posters">${results
     .map(
-      (m) => `<a class="poster-link" href="#/film/${m.tmdbId}"><div class="poster">${posterImage(m.posterUrl, m.title)}</div>
-        <div class="t">${esc(m.title)}</div>${m.year ? `<div class="y">${esc(m.year)}</div>` : ""}</a>`,
+      (m) => `<a class="poster-link" href="${m.kind === "tv" ? "#/serie/" : "#/film/"}${m.tmdbId}"><div class="poster">${posterImage(m.posterUrl, m.title)}${m.inLibrary ? `<span class="owned">${ICONS.tick}<span>Ce l'hai</span></span>` : ""}</div>
+        <div class="t">${esc(m.title)}</div><div class="y">${[m.kind === "tv" ? "Serie" : "", m.year].filter(Boolean).map(esc).join(" · ")}</div></a>`,
     )
     .join("")}</div>`;
 }
@@ -312,22 +330,22 @@ function posterGrid(results) {
 function catalogProblem(error) {
   if (error.code === "catalog_not_configured")
     return state.user?.isAdmin
-      ? `<p class="notice">Per cercare i film serve la chiave di TMDB. <a href="#/impostazioni">Aggiungila nelle Impostazioni</a>.</p>`
-      : `<p class="notice">Per cercare i film chi amministra Sala-server deve aggiungere la chiave di TMDB.</p>`;
+      ? `<p class="notice">Per cercare film e serie serve la chiave di TMDB. <a href="#/impostazioni">Aggiungila nelle Impostazioni</a>.</p>`
+      : `<p class="notice">Per cercare film e serie chi amministra Sala-server deve aggiungere la chiave di TMDB.</p>`;
   return `<p class="notice bad">${esc(error.message)}</p>`;
 }
 
 async function homeScreen(query = "") {
   $app.innerHTML = shell(
     "home",
-    `<h1 class="sr">Cerca un film</h1>
+    `<h1 class="sr">Cerca un film o una serie</h1>
     <form class="search" id="search" role="search">
       ${ICONS.search}
-      <label for="q" class="sr">Titolo del film</label>
-      <input id="q" type="search" placeholder="Che film vuoi vedere?" value="${esc(query)}" enterkeyhint="search" autocomplete="off">
+      <label for="q" class="sr">Titolo del film o della serie</label>
+      <input id="q" type="search" placeholder="Che film o serie vuoi vedere?" value="${esc(query)}" enterkeyhint="search" autocomplete="off">
     </form>
     <div id="results">${query ? '<p class="loading">Cerco…</p>' : ""}</div>
-    ${query ? "" : '<div data-live="home"></div><div id="trending"></div>'}`,
+    ${query ? "" : '<div data-live="home"></div><div id="trending"></div><div id="trending-tv"></div>'}`,
   );
   bindShell();
   const input = document.getElementById("q");
@@ -345,10 +363,10 @@ async function homeScreen(query = "") {
   if (query) {
     const box = document.getElementById("results");
     try {
-      const data = await api(`/catalog/search?q=${encodeURIComponent(query)}`);
+      const data = await api(`/catalog/search?q=${encodeURIComponent(query)}&kind=all`);
       box.innerHTML = data.results.length
         ? `<h2 class="section-title">Risultati per “${esc(query)}”</h2>${posterGrid(data.results)}`
-        : `<div class="empty"><h2>Nessun film trovato</h2><p class="dim">TMDB non conosce film con il titolo “${esc(query)}”. Prova con il titolo originale o con meno parole.</p></div>`;
+        : `<div class="empty"><h2>Niente trovato</h2><p class="dim">TMDB non conosce film o serie con il titolo “${esc(query)}”. Prova con il titolo originale o con meno parole.</p></div>`;
     } catch (error) {
       box.innerHTML = catalogProblem(error);
     }
@@ -363,16 +381,25 @@ async function homeScreen(query = "") {
   try {
     if (!state.trending) state.trending = (await api("/catalog/trending")).results;
     if (currentRoute().name !== "home" || currentRoute().arg) return;
-    trending.innerHTML = state.trending.length ? `<h2 class="section-title">Di tendenza questa settimana</h2>${posterGrid(state.trending.slice(0, 18))}` : "";
+    trending.innerHTML = state.trending.length ? `<h2 class="section-title">Film di tendenza questa settimana</h2>${posterGrid(state.trending.slice(0, 18))}` : "";
   } catch (error) {
     trending.innerHTML = catalogProblem(error);
+    return;
+  }
+  try {
+    if (!state.trendingTv) state.trendingTv = (await api("/catalog/trending?kind=tv")).results;
+    const box = document.getElementById("trending-tv");
+    if (!box || currentRoute().name !== "home" || currentRoute().arg) return;
+    box.innerHTML = state.trendingTv.length ? `<h2 class="section-title">Serie di tendenza questa settimana</h2>${posterGrid(state.trendingTv.slice(0, 18))}` : "";
+  } catch {
+    /* the films above already say what is wrong */
   }
 }
 
 // ---------- film page ----------
 
 function filmLive(tmdbId) {
-  const r = state.requests.find((x) => x.tmdbId === tmdbId && !["failed", "cancelled"].includes(x.group));
+  const r = state.requests.find((x) => !isSeason(x) && x.tmdbId === tmdbId && !["failed", "cancelled"].includes(x.group));
   if (!r) return "";
   if (r.group === "ready") return `<div class="have">${ICONS.check}<span>È arrivato: lo trovi in Jellyfin</span></div>`;
   if (r.group === "choose")
@@ -399,7 +426,7 @@ async function filmScreen(tmdbId) {
   }
   if (currentRoute().name !== "film") return;
   document.title = `${movie.title} · Sala`;
-  const request = state.requests.find((r) => r.tmdbId === movie.tmdbId && ["choose", "coming", "ready"].includes(r.group));
+  const request = state.requests.find((r) => !isSeason(r) && r.tmdbId === movie.tmdbId && ["choose", "coming", "ready"].includes(r.group));
   const have = movie.inLibrary;
   let actions;
   if (request) actions = "";
@@ -442,6 +469,145 @@ async function filmScreen(tmdbId) {
   });
 }
 
+// ---------- series page ----------
+
+function seriesLive(tmdbId) {
+  const live = state.requests.filter((r) => isSeason(r) && r.tmdbId === tmdbId && ["choose", "coming"].includes(r.group));
+  return live.map((r) => {
+    if (r.group === "choose")
+      return `<div class="film-status"><p class="warn-text">${esc(r.label)}: nessuna copia va bene da sola, scegli tu.</p><a class="button primary" href="#/miei/scegli/${r.id}">Scegli la copia</a></div>`;
+    const downloading = r.state === "downloading" && r.progress > 0;
+    return `<div class="film-status">
+      <div class="fs-top"><span class="fs-label">${esc(r.label)} in arrivo</span>${downloading ? `<span class="fs-pct">${percent(r)}</span>` : ""}</div>
+      <p class="fs-msg">${esc([r.episodesReady ? seasonProgress(r) : "", r.message, downloading ? speed(r.downloadRate) : "", downloading ? timeLeft(r) : ""].filter(Boolean).join(", "))}</p>
+      ${downloading ? `<div class="meter" role="progressbar" aria-label="Avanzamento" aria-valuenow="${Math.round(r.progress * 100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${(r.progress * 100).toFixed(1)}%"></i></div>` : ""}
+    </div>`;
+  }).join("");
+}
+
+const EPISODE_STATE = {
+  inLibrary: ["In Jellyfin", "ok"],
+  ready: ["Arrivato", "ok"],
+  coming: ["In arrivo", ""],
+  missing: ["Manca", "warn"],
+  notAired: ["Non ancora uscito", ""],
+};
+
+function seasonRow(show, s) {
+  const out = s.aired;
+  const missing = Math.max(0, s.episodeCount - s.inLibrary);
+  let sub = `${s.inLibrary} di ${s.episodeCount} episodi in Jellyfin`;
+  let tone = s.inLibrary && !missing ? "ok" : "";
+  let buttons = "";
+  if (!out) {
+    sub = s.airDate ? `Esce il ${new Date(s.airDate).toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" })}` : "Non ancora uscita";
+    tone = "";
+  } else if (s.request) {
+    sub += ". In arrivo";
+  } else if (missing && show.seriesEnabled) {
+    buttons = `<button class="primary" type="button" data-season="${s.season}">${s.inLibrary ? "Scarica quelli che mancano" : "Scarica la stagione"}</button>`;
+  }
+  return `<li class="row-item season-row">
+    <div class="thumb">${s.posterUrl || show.posterUrl ? `<img src="${esc(s.posterUrl || show.posterUrl)}" alt="" loading="lazy">` : ""}</div>
+    <div class="name"><button class="linkish" type="button" data-open="${s.season}" aria-expanded="false" aria-controls="ep-${s.season}">${esc(s.name)}</button></div>
+    <div><div class="sub ${tone}">${esc(sub)}</div></div>
+    ${buttons ? `<div class="acts">${buttons}</div>` : ""}
+    <div class="episodes" id="ep-${s.season}" hidden></div>
+  </li>`;
+}
+
+function episodeList(show, data) {
+  return `<ol class="episode-list">${data.episodes
+    .map((e) => {
+      const [label, tone] = EPISODE_STATE[e.state] || ["", ""];
+      const ask = e.state === "missing" && show.seriesEnabled && !data.request
+        ? `<button class="quiet" type="button" data-episode="${e.episode}" data-of="${data.season}">Scarica</button>` : "";
+      return `<li><span class="ep-n">${e.episode}</span><span class="ep-t">${esc(e.title || `Episodio ${e.episode}`)}</span>
+        <span class="ep-s ${tone}">${esc(label)}</span>${ask}</li>`;
+    })
+    .join("")}</ol>`;
+}
+
+async function seriesScreen(tmdbId) {
+  $app.innerHTML = shell("home", '<p class="loading">Carico la serie…</p>', { film: true });
+  bindShell();
+  const main = document.getElementById("main");
+  let show;
+  try {
+    [show] = await Promise.all([api(`/series/${tmdbId}`), state.requestsLoaded ? null : loadRequests()]);
+  } catch (error) {
+    main.innerHTML = catalogProblem(error);
+    return;
+  }
+  if (currentRoute().name !== "series") return;
+  document.title = `${show.title} · Sala`;
+  const seasons = show.seasons.filter((s) => s.season > 0 || s.inLibrary);
+  const askable = seasons.filter((s) => s.season > 0 && s.aired && !s.request && s.episodeCount > s.inLibrary);
+  let actions = "";
+  if (!show.seriesEnabled)
+    actions = `<p class="notice">Per scaricare le serie Sala-server ha bisogno di una cartella per le serie (SALA_SERIES_DIR).</p>`;
+  else if (askable.length > 1)
+    actions = `<button class="primary" type="button" id="ask-all">Scarica tutto quello che manca</button>
+      <p class="note">Sala cerca le stagioni intere tra le tue fonti, poi gli episodi singoli, e mette in Jellyfin solo quelli che non hai.</p>`;
+  else if (show.inLibrary && !seasons.some((s) => s.season > 0 && s.aired && s.episodeCount > s.inLibrary))
+    actions = `<div class="have">${ICONS.check}<span>Hai già tutti gli episodi usciti</span></div>`;
+  const facts = [show.year, "Serie", show.inProduction ? "In corso" : "", ...(show.genres || []).slice(0, 2)].filter(Boolean);
+  main.innerHTML = `
+    <div class="hero${show.backdropUrl ? "" : " no-art"}">
+      ${show.backdropUrl ? `<img src="${esc(show.backdropUrl)}" alt="">` : ""}
+      <button class="icon-button back" type="button" aria-label="Indietro" id="back">${ICONS.back}</button>
+    </div>
+    <div class="film-head">
+      <h1 class="display film-title">${esc(show.title)}</h1>
+      ${show.originalTitle && show.originalTitle !== show.title ? `<p class="original">Titolo originale: ${esc(show.originalTitle)}</p>` : ""}
+      <p class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}</p>
+      <div data-live="series">${seriesLive(show.tmdbId)}</div>
+      <div class="film-actions">${actions}<p class="error" id="ask-error" role="alert"></p></div>
+      <p class="plot">${esc(show.overview || "TMDB non ha una trama per questa serie.")}</p>
+      <h2 class="section-title">Stagioni <span class="n">${seasons.filter((s) => s.season > 0).length}</span></h2>
+      <ul class="rows">${seasons.map((s) => seasonRow(show, s)).join("")}</ul>
+    </div>`;
+  document.getElementById("back").addEventListener("click", () => (history.length > 1 ? history.back() : (location.hash = "#/")));
+
+  const ask = async (button, body, busy) => {
+    const before = button.textContent;
+    button.disabled = true;
+    button.textContent = busy;
+    try {
+      const data = await api("/requests", { method: "POST", body: { tmdbId: show.tmdbId, kind: "tv", ...body } });
+      (data.requests || [data.request]).forEach(upsertRequest);
+      toast(data.created ? "Fatto: Sala comincia a cercarla" : "L'avevi già chiesta");
+      seriesScreen(tmdbId);
+    } catch (error) {
+      document.getElementById("ask-error").textContent = error.message;
+      button.disabled = false;
+      button.textContent = before;
+    }
+  };
+  document.getElementById("ask-all")?.addEventListener("click", (event) => ask(event.currentTarget, {}, "Lo chiedo a Sala…"));
+  main.addEventListener("click", async (event) => {
+    const season = event.target.closest("button[data-season]");
+    if (season) return ask(season, { season: Number(season.dataset.season) }, "La chiedo a Sala…");
+    const episode = event.target.closest("button[data-episode]");
+    if (episode)
+      return ask(episode, { season: Number(episode.dataset.of), episodes: [Number(episode.dataset.episode)] }, "…");
+    const open = event.target.closest("button[data-open]");
+    if (!open) return;
+    const box = document.getElementById(`ep-${open.dataset.open}`);
+    const expanded = open.getAttribute("aria-expanded") === "true";
+    open.setAttribute("aria-expanded", String(!expanded));
+    box.hidden = expanded;
+    if (expanded || box.dataset.loaded) return;
+    box.innerHTML = '<p class="loading">Carico gli episodi…</p>';
+    try {
+      box.innerHTML = episodeList(show, await api(`/series/${show.tmdbId}/seasons/${open.dataset.open}`));
+      box.dataset.loaded = "1";
+    } catch (error) {
+      box.innerHTML = `<p class="notice bad">${esc(error.message)}</p>`;
+    }
+  });
+}
+
 // ---------- my films ----------
 
 const GROUPS = [
@@ -465,9 +631,12 @@ function rowItem(r) {
     if (downloading) sub = [percent(r), speed(r.downloadRate), timeLeft(r)].filter(Boolean).join(", ");
     buttons = `<button class="quiet" type="button" data-copies="${r.id}">Cambia copia</button><button class="danger" type="button" data-cancel="${r.id}">Annulla</button>`;
   }
+  if (r.group === "coming" && isSeason(r) && r.episodesReady) sub = `${seasonProgress(r)}. ${sub}`;
   if (r.group === "ready") {
     sub = r.sharing ? "In Jellyfin. Lo stai ancora condividendo con chi lo scarica" : r.message || "In Jellyfin";
-    tone = "ok";
+    if (isSeason(r)) sub = r.episodesMissing ? `${seasonProgress(r)}. ${r.message || ""}` : `${r.episodesReady} episodi in Jellyfin`;
+    tone = r.episodesMissing ? "warn" : "ok";
+    if (r.canRetry) buttons = `<button type="button" data-retry="${r.id}">Cerca quelli che mancano</button>`;
   }
   if (r.group === "failed") {
     sub = r.message || "Non è arrivato";
@@ -476,7 +645,7 @@ function rowItem(r) {
   }
   return `<li class="row-item" id="req-${r.id}">
     <div class="thumb">${r.posterUrl ? `<img src="${esc(r.posterUrl)}" alt="" loading="lazy">` : ""}</div>
-    <div class="name"><a href="#/film/${r.tmdbId}">${esc(r.title)}</a>${r.year ? ` <span class="y">${esc(r.year)}</span>` : ""}</div>
+    <div class="name"><a href="${requestLink(r)}">${esc(requestTitle(r))}</a>${r.year ? ` <span class="y">${esc(r.year)}</span>` : ""}</div>
     <div><div class="sub ${tone}">${esc(sub)}</div>
       ${downloading ? `<div class="meter" role="progressbar" aria-label="Avanzamento di ${esc(r.title)}" aria-valuenow="${Math.round(r.progress * 100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${(r.progress * 100).toFixed(1)}%"></i></div>` : ""}</div>
     ${buttons ? `<div class="acts">${buttons}</div>` : ""}
@@ -484,8 +653,10 @@ function rowItem(r) {
 }
 
 function mineList() {
-  if (!state.requests.filter((r) => r.group !== "cancelled").length)
-    return `<div class="empty"><h2>Ancora niente</h2><p class="dim">Qui trovi i film che chiedi a Sala, mentre arrivano e quando sono in Jellyfin.</p><a class="button primary" href="#/">Cerca un film</a></div>`;
+  if (!state.requests.filter((r) => r.group !== "cancelled").length) {
+    if (state.library?.length) return "";
+    return `<div class="empty"><h2>Ancora niente</h2><p class="dim">Qui trovi i film e le serie che chiedi a Sala, mentre arrivano e quando sono in Jellyfin.</p><a class="button primary" href="#/">Cerca un film o una serie</a></div>`;
+  }
   return GROUPS.map(([key, title]) => {
     const items = byGroup(key);
     return items.length ? `<h2 class="section-title">${title} <span class="n">${items.length}</span></h2><ul class="rows">${items.map(rowItem).join("")}</ul>` : "";
@@ -495,7 +666,8 @@ function mineList() {
 async function mineScreen(pickId) {
   $app.innerHTML = shell(
     "mine",
-    `<h1 class="page-title">I miei film</h1><div data-live="mine">${state.requestsLoaded ? mineList() : '<p class="loading">Carico…</p>'}</div>
+    `<h1 class="page-title">I miei titoli</h1><div data-live="mine">${state.requestsLoaded ? mineList() : '<p class="loading">Carico…</p>'}</div>
+    <section id="library" aria-labelledby="library-title">${libraryBlock()}</section>
     <dialog class="sheet" id="copies" aria-labelledby="copies-title"></dialog>`,
   );
   bindShell();
@@ -521,10 +693,88 @@ async function mineScreen(pickId) {
       toast(error.message, true);
     }
   });
-  await loadRequests();
+  bindLibrary();
+  await Promise.all([loadRequests(), loadLibrary()]);
   if (currentRoute().name !== "mine") return;
   main.querySelector('[data-live="mine"]').innerHTML = mineList();
+  showLibrary();
   if (pickId) openCopies(Number(pickId));
+}
+
+// ---------- films already in Jellyfin ----------
+
+async function loadLibrary() {
+  try {
+    state.library = (await api("/library")).movies;
+    state.libraryError = "";
+  } catch (error) {
+    state.libraryError = error.message;
+  }
+}
+
+function libraryMatches() {
+  const words = state.libraryFilter.toLocaleLowerCase("it").split(/\s+/).filter(Boolean);
+  if (!words.length) return state.library;
+  return state.library.filter((m) => {
+    const text = `${m.name} ${m.year || ""}`.toLocaleLowerCase("it");
+    return words.every((w) => text.includes(w));
+  });
+}
+
+function libraryCard(m) {
+  const img = m.hasPoster
+    ? `<img src="${API}/library/${encodeURIComponent(m.jellyfinId)}/poster?token=${encodeURIComponent(state.token)}" alt="" loading="lazy" decoding="async">`
+    : `<span class="no-img">${esc(m.name)}</span>`;
+  const inner = `<div class="poster">${img}</div><div class="t">${esc(m.name)}</div>${m.year ? `<div class="y">${esc(m.year)}</div>` : ""}`;
+  return m.tmdbId ? `<a class="poster-link" href="#/film/${m.tmdbId}">${inner}</a>` : `<div class="poster-link">${inner}</div>`;
+}
+
+function libraryGrid() {
+  const found = libraryMatches();
+  if (!found.length) return `<p class="dim">Nessun tuo film corrisponde a “${esc(state.libraryFilter)}”.</p>`;
+  const shown = found.slice(0, state.libraryShown);
+  const more = found.length - shown.length;
+  return `${`<div class="posters">${shown.map(libraryCard).join("")}</div>`}${
+    more > 0 ? `<button type="button" class="more" id="library-more">Mostra altri ${Math.min(more, 60)} di ${more}</button>` : ""
+  }`;
+}
+
+function libraryBlock() {
+  if (state.libraryError)
+    return `<h2 class="section-title" id="library-title">In Jellyfin</h2><p class="notice bad">${esc(state.libraryError)}</p>`;
+  if (!state.library) return `<h2 class="section-title" id="library-title">In Jellyfin</h2><p class="loading">Leggo i tuoi film…</p>`;
+  if (!state.library.length)
+    return `<h2 class="section-title" id="library-title">In Jellyfin</h2><p class="dim">Jellyfin non ha ancora film nelle sue librerie.</p>`;
+  const n = state.library.length;
+  return `<h2 class="section-title" id="library-title">In Jellyfin <span class="n">${n === 1 ? "un film" : `${n} film`}</span></h2>
+    <p class="dim library-note">Sala non riscarica questi film: se ne cerchi uno, ti dice che ce l'hai già.</p>
+    ${n > 12 ? `<form class="search library-search" role="search" id="library-search">${ICONS.search}<label for="lq" class="sr">Cerca tra i tuoi film</label><input id="lq" type="search" placeholder="Cerca tra i tuoi film" value="${esc(state.libraryFilter)}" autocomplete="off" enterkeyhint="search"></form>` : ""}
+    <div id="library-grid">${libraryGrid()}</div>`;
+}
+
+function showLibrary() {
+  const box = document.getElementById("library");
+  if (box) box.innerHTML = libraryBlock();
+}
+
+function bindLibrary() {
+  const box = document.getElementById("library");
+  box.addEventListener("input", (event) => {
+    if (event.target.id !== "lq") return;
+    state.libraryFilter = event.target.value;
+    state.libraryShown = 60;
+    document.getElementById("library-grid").innerHTML = libraryGrid();
+  });
+  box.addEventListener("submit", (event) => {
+    event.preventDefault();
+    document.getElementById("lq")?.blur();
+  });
+  box.addEventListener("click", (event) => {
+    if (event.target.closest("#library-more")) {
+      state.libraryShown += 60;
+      document.getElementById("library-grid").innerHTML = libraryGrid();
+    }
+  });
 }
 
 function copyQuality(c) {
@@ -663,7 +913,10 @@ function qualityForm(prefs) {
     </select></div>
     <p class="label">Peso massimo di un film</p>
     <div class="pair" style="grid-template-columns:repeat(3,1fr)">${num("gb-2160", "4K, GB", prefs.maxGb2160, "0.5")}${num("gb-1080", "1080p, GB", prefs.maxGb1080, "0.5")}${num("gb-720", "720p, GB", prefs.maxGb720, "0.5")}</div>
-    <p class="hint" style="margin-top:-8px">Tengono il 4K guardabile in streaming e il disco del NAS libero.</p>`;
+    <p class="hint" style="margin-top:-8px">Tengono il 4K guardabile in streaming e il disco del NAS libero.</p>
+    <p class="label">Peso massimo di un episodio</p>
+    <div class="pair" style="grid-template-columns:repeat(3,1fr)">${num("ep-2160", "4K, GB", prefs.episodeMaxGb2160, "0.5")}${num("ep-1080", "1080p, GB", prefs.episodeMaxGb1080, "0.5")}${num("ep-720", "720p, GB", prefs.episodeMaxGb720, "0.5")}</div>
+    <p class="hint" style="margin-top:-8px">Per una stagione intera conta il peso diviso per gli episodi.</p>`;
 }
 
 function advancedForm(prefs) {
@@ -692,6 +945,9 @@ function readPrefs(root, prefs) {
       maxGb2160: number("gb-2160", prefs.maxGb2160),
       maxGb1080: number("gb-1080", prefs.maxGb1080),
       maxGb720: number("gb-720", prefs.maxGb720),
+      episodeMaxGb2160: number("ep-2160", prefs.episodeMaxGb2160),
+      episodeMaxGb1080: number("ep-1080", prefs.episodeMaxGb1080),
+      episodeMaxGb720: number("ep-720", prefs.episodeMaxGb720),
     });
   }
   if (root.querySelector("#min-seed")) {
@@ -944,6 +1200,7 @@ function currentRoute() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   const [head, ...rest] = parts;
   if (head === "film" && rest[0]) return { name: "film", arg: rest[0] };
+  if (head === "serie" && rest[0]) return { name: "series", arg: rest[0], season: rest[1] };
   if (head === "miei") return { name: "mine", arg: rest[0] === "scegli" ? rest[1] : "" };
   if (head === "impostazioni") return { name: "settings" };
   if (head === "cerca") return { name: "home", arg: decodeURIComponent(rest.join("/")) };
@@ -970,6 +1227,7 @@ async function render() {
   const route = currentRoute();
   scrollTo(0, 0);
   if (route.name === "film") return filmScreen(Number(route.arg));
+  if (route.name === "series") return seriesScreen(Number(route.arg));
   if (route.name === "mine") return mineScreen(route.arg);
   if (route.name === "settings" && state.user.isAdmin) return settingsScreen();
   return homeScreen(route.arg);

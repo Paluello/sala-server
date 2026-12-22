@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   salakit-tests:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: Select newest Xcode 26
@@ -39,7 +39,7 @@ jobs:
         run: swift test
 
   ipa:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -107,8 +107,8 @@ jobs:
 
   screens:
     if: inputs.screens
-    runs-on: macos-15
-    timeout-minutes: 40
+    runs-on: macos-26
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Select newest Xcode 26
@@ -118,6 +118,11 @@ jobs:
       - name: Generate project
         working-directory: apple
         run: brew install xcodegen && xcodegen generate
+      # VLCKit pesa quasi 800 MB: scaricarlo ogni volta è la parte più lunga.
+      - uses: actions/cache@v4
+        with:
+          path: apple/pacchetti
+          key: vlckit-3.6.0
       - name: Pick and boot the simulators
         run: |
           pick() {
@@ -147,7 +152,7 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project Sala.xcodeproj -scheme Sala -configuration Debug \
-            -destination "id=$IPAD" -derivedDataPath build -skipPackagePluginValidation \
+            -destination "id=$IPAD" -derivedDataPath build -clonedSourcePackagesDirPath pacchetti -skipPackagePluginValidation \
             build CODE_SIGNING_ALLOWED=NO > build.log || { grep "error:" build.log | sort -u | head -60; exit 1; }
           for d in "$IPAD" "$IPHONE"; do
             xcrun simctl install "$d" build/Build/Products/Debug-iphonesimulator/Sala.app
@@ -163,20 +168,42 @@ jobs:
             xcrun simctl launch "$device" me.paluello.sala -SalaDemo "$@"
             sleep 9
             xcrun simctl io "$device" screenshot "docs/screens/$name.png"
-            if { [ "$device" = "$IPAD" ] && [ -n "$landscape" ]; } || [ "$name" = iphone-player ]; then
+            if { [ "$device" = "$IPAD" ] && [ -n "$landscape" ]; } || [ "$name" = iphone-player ] || [ "$name" = iphone-episodio-successivo ]; then
               sips -r 270 "docs/screens/$name.png" > /dev/null
             fi
           }
           turn() {
             xcodebuild test -project Sala.xcodeproj -scheme Gira -destination "id=$IPAD" \
-              -derivedDataPath build-gira > gira.log 2>&1 || { grep -E "error|failed" gira.log | sort -u | head -20; return 1; }
+              -derivedDataPath build-gira -clonedSourcePackagesDirPath pacchetti > gira.log 2>&1 &
+            job=$!
+            # Se il test si blocca, dopo cinque minuti si va avanti in verticale.
+            for _ in $(seq 60); do
+              kill -0 $job 2>/dev/null || break
+              sleep 5
+            done
+            if kill $job 2>/dev/null; then echo "Gira: bloccato"; tail -20 gira.log; return 1; fi
+            wait $job || { tail -30 gira.log; return 1; }
           }
           landscape=""
           pad() { shot "$IPAD" "$@"; }
           phone() { shot "$IPHONE" "$@"; }
           # La prima apertura è lenta: scalda il simulatore senza tenere la schermata.
+          # L'iPhone va avanti per conto suo mentre si fotografa l'iPad.
+          {
+            phone scarto-iphone -SalaDemoRoute home
+            phone iphone-home -SalaDemoRoute home
+            phone iphone-scheda -SalaDemoRoute movie
+            phone iphone-player -SalaDemoRoute player
+            phone iphone-tutti -SalaDemoRoute all
+            phone iphone-serie -SalaDemoRoute series
+            phone iphone-serie-scheda -SalaDemoRoute show
+            phone iphone-episodio-successivo -SalaDemoRoute player -SalaDemoItem s01-2-5 -SalaDemoNext
+            phone iphone-aggiungi -SalaDemoRoute discover
+            phone iphone-in-arrivo -SalaDemoRoute requests
+            phone iphone-impostazioni -SalaDemoRoute settings
+            phone iphone-accesso -SalaDemoRoute login
+          } > iphone.log 2>&1 &
           pad scarto -SalaDemoRoute home
-          phone scarto -SalaDemoRoute home
           pad home-verticale -SalaDemoRoute home
           pad scheda-verticale -SalaDemoRoute movie
           pad parete-verticale -SalaDemoWall left
@@ -197,25 +224,17 @@ jobs:
           pad in-arrivo -SalaDemoRoute requests
           pad impostazioni -SalaDemoRoute settings
           pad accesso -SalaDemoRoute login
-          phone iphone-home -SalaDemoRoute home
-          phone iphone-scheda -SalaDemoRoute movie
-          phone iphone-player -SalaDemoRoute player
-          phone iphone-tutti -SalaDemoRoute all
-          phone iphone-serie -SalaDemoRoute series
-          phone iphone-serie-scheda -SalaDemoRoute show
-          phone iphone-episodio-successivo -SalaDemoRoute player -SalaDemoItem s01-2-5 -SalaDemoNext
           pad aggiungi-ricerca -SalaDemoRoute discover -SalaDemoSearch faro
-          phone iphone-aggiungi -SalaDemoRoute discover
-          phone iphone-in-arrivo -SalaDemoRoute requests
-          phone iphone-impostazioni -SalaDemoRoute settings
-          phone iphone-accesso -SalaDemoRoute login
-          rm -f docs/screens/scarto.png docs/screens/scheda-nuovo.png
+          wait
+          rm -f docs/screens/scarto.png docs/screens/scarto-iphone.png docs/screens/scheda-nuovo.png
           xcrun simctl spawn "$IPAD" log show --last 15m --style compact --predicate 'eventMessage CONTAINS "Sala:"' | tail -20
           ls -l docs/screens
       - name: Commit screenshots
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git add apple/docs/screens
           git commit -m "Schermate app Sala (modalità demo)" || exit 0
+          git pull --no-rebase --no-edit
           git push

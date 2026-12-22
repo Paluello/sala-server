@@ -41,7 +41,7 @@ struct SettingsView: View {
                     }
                 }
             } footer: {
-                Text("\(model.quality.label): \(model.quality.detail). Originale è la migliore e a casa va bene; le altre fanno convertire il film a Jellyfin, utili con internet lento.")
+                Text(model.quality.isConverted ? "Jellyfin converte il film mentre lo guardi: \(model.quality.detail)." : "Sala riceve il file così com'è: la qualità migliore, ma serve una connessione veloce.")
             }
             if AppModel.hasHall {
                 Section {
@@ -155,7 +155,9 @@ struct AccountView: View {
 
 struct ServerView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
     let state: ServerState
+    @State private var leaving = false
 
     var body: some View {
         Form {
@@ -166,7 +168,15 @@ struct ServerView: View {
                 Text("Sala-server trova i film nuovi, li scarica da chi li condivide e li sistema in Jellyfin. Lingue, fonti e VPN si cambiano dalla sua pagina web.")
             }
             Section {
-                Button("Scollega", role: .destructive) { model.disconnectServer() }
+                Button("Scollega", role: .destructive) { leaving = true }
+                    .confirmationDialog("Scollegare Sala-server?", isPresented: $leaving, titleVisibility: .visible) {
+                        Button("Scollega", role: .destructive) {
+                            dismiss()
+                            model.disconnectServer()
+                        }
+                    } message: {
+                        Text("Non potrai aggiungere film nuovi finché non lo ricolleghi. I tuoi film restano.")
+                    }
             }
         }
         .navigationTitle("Sala-server")

@@ -14,6 +14,7 @@ from sala_server.scoring import Copy
 
 TORZNAB_NS = "http://torznab.com/schemas/2015/feed"
 MOVIE_CATEGORY = "2000"
+TV_CATEGORY = "5000"
 BTIH = re.compile(r"xt=urn:btih:([0-9a-fA-F]{40}|[A-Za-z2-7]{32})")
 
 
@@ -111,6 +112,61 @@ class TorznabClient:
             copies = await self._fetch(source, {"t": "search", "q": query, "cat": MOVIE_CATEGORY})
         return copies
 
+    async def search_season(
+        self,
+        source: SourceConfig,
+        *,
+        tvdb_id: int | None,
+        imdb_id: str | None,
+        title: str,
+        season: int,
+        episodes: list[int] | None = None,
+    ) -> list[Copy]:
+        """A season: by TVDB or IMDb id when the source supports it, then by title, then as a plain
+        search ("Title S02"). With a few `episodes`, each is also asked for on its own, since some
+        sources only list season packs for a season query."""
+        base = {"t": "tvsearch", "season": str(season), "cat": TV_CATEGORY}
+        copies: list[Copy] = []
+        ids = {"tvdbid": str(tvdb_id)} if tvdb_id else {"imdbid": imdb_id} if imdb_id else {}
+        if ids:
+            try:
+                copies = await self._fetch(source, {**base, **ids})
+            except SourceError:
+                copies = []
+        if not copies:
+            try:
+                copies = await self._fetch(source, {**base, "q": title})
+            except SourceError:
+                copies = []
+        if not copies:
+            copies = await self._fetch(source, {"t": "search", "q": f"{title} S{season:02d}", "cat": TV_CATEGORY})
+        for episode in (episodes or [])[:3]:
+            try:
+                copies += await self._fetch(source, {**base, "q": title, "ep": str(episode)})
+            except SourceError:
+                pass
+        return copies
+
+    async def search_all_seasons(
+        self,
+        sources: list[SourceConfig],
+        *,
+        tvdb_id: int | None,
+        imdb_id: str | None,
+        title: str,
+        season: int,
+        episodes: list[int] | None = None,
+    ) -> tuple[list[Copy], dict[str, str]]:
+        """Every source at once, like search_all."""
+        results = await asyncio.gather(
+            *(
+                self.search_season(s, tvdb_id=tvdb_id, imdb_id=imdb_id, title=title, season=season, episodes=episodes)
+                for s in sources
+            ),
+            return_exceptions=True,
+        )
+        return _collect(sources, results)
+
     async def test(self, source: SourceConfig) -> None:
         """Asks the source what it can do; raises SourceError when it does not answer like a Torznab feed."""
         try:
@@ -135,13 +191,18 @@ class TorznabClient:
         results = await asyncio.gather(
             *(self.search_movie(s, imdb_id=imdb_id, title=title, year=year) for s in sources), return_exceptions=True
         )
-        copies: list[Copy] = []
-        errors: dict[str, str] = {}
-        for source, result in zip(sources, results, strict=True):
-            if isinstance(result, SourceError):
-                errors[source.name] = str(result)
-            elif isinstance(result, BaseException):
-                errors[source.name] = "Errore inatteso"
-            else:
-                copies.extend(result)
-        return copies, errors
+        return _collect(sources, results)
+
+
+def _collect(sources: list[SourceConfig], results: list) -> tuple[list[Copy], dict[str, str]]:
+    """The copies and, per source name, the error of the ones that failed."""
+    copies: list[Copy] = []
+    errors: dict[str, str] = {}
+    for source, result in zip(sources, results, strict=True):
+        if isinstance(result, SourceError):
+            errors[source.name] = str(result)
+        elif isinstance(result, BaseException):
+            errors[source.name] = "Errore inatteso"
+        else:
+            copies.extend(result)
+    return copies, errors

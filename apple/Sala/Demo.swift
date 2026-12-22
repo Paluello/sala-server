@@ -161,10 +161,12 @@ extension Demo {
                          "LastPlayedDate": halfway > 0 ? "2026-12-20T21:00:00Z" as Any : NSNull() as Any] as [String: Any],
         ]
         if full {
-            item["MediaSources"] = [["Id": "\(item["Id"]!)-src", "Container": "mkv", "MediaStreams": [
+            let streams: [[String: Any]] = [
                 ["Index": 0, "Type": "Video", "Codec": "hevc", "Width": 1920, "Height": 1080],
                 ["Index": 1, "Type": "Audio", "Codec": "eac3", "DisplayTitle": "Italiano EAC3 5.1", "Language": "ita", "Channels": 6],
-                ["Index": 2, "Type": "Subtitle", "Codec": "subrip", "DisplayTitle": "Italiano", "Language": "ita"]]]]
+                ["Index": 2, "Type": "Subtitle", "Codec": "subrip", "DisplayTitle": "Italiano", "Language": "ita"]]
+            let source: [String: Any] = ["Id": "\(show.id)-\(season)-\(number)-src", "Container": "mkv", "MediaStreams": streams]
+            item["MediaSources"] = [source]
         }
         return item
     }

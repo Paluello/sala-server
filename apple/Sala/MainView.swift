@@ -89,6 +89,8 @@ struct MainView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        // An open sidebar would cover a side of the hall.
+        .defaultAdaptableTabBarPlacement(.tabBar)
         .fullScreenCover(item: $model.playing) { request in
             if let client = model.client { PlayerScreen(request: request, client: client) }
         }

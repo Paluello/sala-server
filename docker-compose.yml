@@ -21,9 +21,14 @@ services:
       SALA_JELLYFIN_API_KEY: ""
       # Dove Jellyfin vede la cartella dei film nel suo container (serve per sostituire una copia vecchia).
       SALA_JELLYFIN_MOVIES_PATH: "/media/film"
+      # Lo stesso per le serie, se monti la cartella delle serie qui sotto.
+      # SALA_JELLYFIN_SERIES_PATH: "/media/serie"
       TZ: "Europe/Rome"
     volumes:
       - ./data:/data
       # UNA sola cartella: la stessa che Jellyfin usa per i film. I download finiscono nella
       # sottocartella nascosta .sala-download, così il film finito è un collegamento e non una copia.
       - /percorso/dei/film:/films
+      # Facoltativo, per le serie: la cartella che Jellyfin usa per le serie, anche questa con i suoi
+      # download nascosti dentro (.sala-download).
+      # - /percorso/delle/serie:/series

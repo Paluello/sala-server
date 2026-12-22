@@ -3,3 +3,5 @@ build/
 .build/
 DerivedData/
 Packages/SalaKit/.swiftpm/
+pacchetti/
+build-gira/

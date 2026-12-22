@@ -36,6 +36,10 @@ class Preferences(BaseModel):
     max_gb_2160: float = 25.0
     max_gb_1080: float = 12.0
     max_gb_720: float = 6.0
+    # The same limits for one episode of a series (a season pack is divided by its episodes).
+    episode_max_gb_2160: float = 10.0
+    episode_max_gb_1080: float = 4.0
+    episode_max_gb_720: float = 2.0
     min_seeders: int = 2
     avoid_words: list[str] = Field(default_factory=list, max_length=50)
 
@@ -74,6 +78,13 @@ class Preferences(BaseModel):
         if resolution >= 1080:
             return self.max_gb_1080
         return self.max_gb_720
+
+    def episode_max_gb(self, resolution: int | None) -> float:
+        if resolution is None or resolution >= 2160:
+            return self.episode_max_gb_2160
+        if resolution >= 1080:
+            return self.episode_max_gb_1080
+        return self.episode_max_gb_720
 
 
 KEY = "preferences"

@@ -1,0 +1,128 @@
+name: Riprese per il sito
+
+# Usa l'app in modalità demo su simulatore e tiene immagini e filmati per sala.paluello.me.
+on:
+  push:
+    branches: ['claude/project-thread-oce4sl']
+    paths: ['landing/Riprese.swift', 'landing/semina.py', '.github/workflows/riprese.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  riprese:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: apple/pacchetti
+          key: vlckit-3.6.0
+      - name: Project
+        working-directory: apple
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          cp ../landing/Riprese.swift Gira/
+          brew install xcodegen && xcodegen generate
+      - name: Simulators
+        run: |
+          pick() {
+            xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          runtimes = sorted((r for r in data if "iOS-26" in r), reverse=True)
+          for want in sys.argv[1:]:
+              for r in runtimes:
+                  for d in data[r]:
+                      if d["name"].startswith(want):
+                          print(d["udid"]); sys.exit()
+          ' "$@"
+          }
+          IPAD=$(pick "iPad Pro 11" "iPad Air 11" "iPad Pro"); IPHONE=$(pick "iPhone 17 Pro" "iPhone 17" "iPhone")
+          echo "IPAD=$IPAD" >> "$GITHUB_ENV"; echo "IPHONE=$IPHONE" >> "$GITHUB_ENV"
+          for d in "$IPAD" "$IPHONE"; do
+            xcrun simctl boot "$d"; xcrun simctl bootstatus "$d" -b
+            # Italian, so the clock and the date match the app.
+            xcrun simctl spawn "$d" defaults write -g AppleLanguages -array it
+            xcrun simctl spawn "$d" defaults write -g AppleLocale it_IT
+            xcrun simctl shutdown "$d"; xcrun simctl boot "$d"; xcrun simctl bootstatus "$d" -b
+            xcrun simctl ui "$d" appearance dark
+            xcrun simctl status_bar "$d" override --time "21:00" --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4
+          done
+      - name: Build
+        working-directory: apple
+        run: |
+          set -o pipefail
+          xcodebuild build -project Sala.xcodeproj -scheme Sala -configuration Debug -destination "id=$IPAD" -derivedDataPath build \
+            -clonedSourcePackagesDirPath pacchetti -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO > build.log || { grep "error:" build.log | sort -u | head -40; exit 1; }
+          xcodebuild build-for-testing -project Sala.xcodeproj -scheme Gira -destination "id=$IPAD" -derivedDataPath build-gira \
+            -clonedSourcePackagesDirPath pacchetti > gira.log || { grep "error:" gira.log | sort -u | head -40; exit 1; }
+          for d in "$IPAD" "$IPHONE"; do xcrun simctl install "$d" build/Build/Products/Debug-iphonesimulator/Sala.app; done
+      - name: Film
+        working-directory: apple
+        run: |
+          mkdir -p /tmp/riprese
+          run() {
+            xcodebuild test-without-building -project Sala.xcodeproj -scheme Gira -destination "id=$1" -derivedDataPath build-gira \
+              -clonedSourcePackagesDirPath pacchetti -only-testing:"Gira/Riprese/$2" > "$2.log" 2>&1 &
+            job=$!
+            for _ in $(seq 96); do kill -0 $job 2>/dev/null || break; sleep 5; done
+            kill $job 2>/dev/null && echo "$2: bloccato"
+            tail -15 "$2.log"
+          }
+          film() {
+            date +%s.%N >> /tmp/riprese/tempi.txt
+            xcrun simctl io "$1" recordVideo --codec h264 --force "/tmp/riprese/$2.mov" & rec=$!
+            sleep 2
+            run "$1" "$3"
+            kill -INT $rec; wait $rec || true
+          }
+          # Warm up: the first launch is slow.
+          for d in "$IPAD" "$IPHONE"; do xcrun simctl launch "$d" me.paluello.sala -SalaDemo YES -SalaDemoRoute home; done
+          sleep 20
+          film "$IPAD" ipad testSala
+          run "$IPAD" testPannelli
+          film "$IPHONE" iphone testTelefono
+          shot() {
+            device=$1; name=$2; shift 2
+            xcrun simctl terminate "$device" me.paluello.sala 2>/dev/null || true
+            xcrun simctl launch "$device" me.paluello.sala -SalaDemo YES "$@"
+            sleep 8
+            xcrun simctl io "$device" screenshot "/tmp/riprese/$name.png"
+          }
+          shot "$IPAD" scheda -SalaDemoRoute movie
+          shot "$IPAD" scheda-orbita -SalaDemoRoute movie -SalaDemoMovie f03
+          shot "$IPAD" in-sala -SalaDemoRoute player -SalaDemoAround YES
+          shot "$IPAD" tutti -SalaDemoRoute all
+          shot "$IPAD" serie -SalaDemoRoute series
+          shot "$IPAD" serie-scheda -SalaDemoRoute show
+          shot "$IPAD" episodio-successivo -SalaDemoRoute player -SalaDemoItem s01-2-5 -SalaDemoNext YES
+          shot "$IPAD" in-arrivo -SalaDemoRoute requests
+          shot "$IPAD" aggiungi -SalaDemoRoute discover
+          shot "$IPAD" aggiungi-ricerca -SalaDemoRoute discover -SalaDemoSearch faro
+          shot "$IPHONE" tel-scheda -SalaDemoRoute movie
+          shot "$IPHONE" tel-tutti -SalaDemoRoute all
+          shot "$IPHONE" tel-serie -SalaDemoRoute series
+          shot "$IPHONE" tel-serie-scheda -SalaDemoRoute show
+          shot "$IPHONE" tel-in-arrivo -SalaDemoRoute requests
+          shot "$IPHONE" tel-aggiungi -SalaDemoRoute discover
+          shot "$IPHONE" tel-aggiungi-ricerca -SalaDemoRoute discover -SalaDemoSearch faro
+          shot "$IPHONE" tel-player -SalaDemoRoute player
+          shot "$IPHONE" tel-episodio-successivo -SalaDemoRoute player -SalaDemoItem s01-2-5 -SalaDemoNext YES
+          xcrun simctl terminate "$IPHONE" me.paluello.sala || true
+          python3 ../landing/semina.py "$(xcrun simctl get_app_container "$IPHONE" me.paluello.sala data)" Sala/DemoArt
+          run "$IPHONE" testScaricati
+          ls -l /tmp/riprese; cat /tmp/riprese/tempi.txt
+      - name: Keep
+        if: always()
+        run: |
+          mkdir -p landing/riprese
+          cp /tmp/riprese/* landing/riprese/ || true
+          find landing/riprese -size +95M -delete
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add landing/riprese
+          git commit -m "Riprese dell'app per il sito (modalità demo)" || exit 0
+          git pull --rebase
+          git push

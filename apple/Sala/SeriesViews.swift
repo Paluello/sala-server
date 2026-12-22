@@ -174,7 +174,8 @@ struct SeriesDetailView: View {
     private var title: String { show?.title ?? opened.seriesName ?? opened.title }
 
     var body: some View {
-        FilmPage(id: seriesId, picture: { await model.picture(of: show ?? opened) }, projection: projection) {
+        // The page's picture is fetched again once the series itself has arrived: what was tapped may have none.
+        FilmPage(id: show == nil ? seriesId : "\(seriesId)-loaded", picture: { await model.picture(of: show ?? opened) }, projection: projection) {
             Text(title)
                 .font(.title(58))
                 .lineLimit(3)

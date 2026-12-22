@@ -62,7 +62,7 @@ struct MainView: View {
                 .task {
                     // Screenshots: `-SalaDemoRoute show` opens a series' page.
                     if Demo.isOn, Demo.value(after: "-SalaDemoShow") != nil || Demo.route == "show", seriesPath.isEmpty {
-                        seriesPath.append(Movie(id: Demo.value(after: "-SalaDemoShow") ?? "s01", name: nil, type: "Series"))
+                        seriesPath.append(Movie(id: Demo.value(after: "-SalaDemoShow") ?? "s01", name: "Il porto di vetro", type: "Series"))
                     }
                 }
             }

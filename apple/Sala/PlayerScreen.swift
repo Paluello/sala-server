@@ -526,7 +526,8 @@ struct PlayerScreen: View {
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .padding(.bottom, height == .compact ? 110 : 170)
             }
-            if let nextEpisode, inCredits, !nextDismissed, !closing, panel == nil {
+            // iPhone on its side has no room beside the controls: there the card waits for them to hide.
+            if let nextEpisode, inCredits, !nextDismissed, !closing, panel == nil, !(showControls && height == .compact) {
                 nextCard(nextEpisode).transition(.opacity)
             }
             if let panel {
@@ -543,6 +544,7 @@ struct PlayerScreen: View {
             openHall()
             controller.start()
             if Demo.isOn { panel = Demo.value(after: "-SalaDemoPanel").flatMap(PlayerPanel.init) } else { scheduleHide() }
+            if Demo.arguments.contains("-SalaDemoNext"), height == .compact { showControls = false }
         }
         .task {
             picture = await model.picture(of: request.movie)
@@ -605,7 +607,7 @@ struct PlayerScreen: View {
         .environment(\.colorScheme, .dark)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .padding(.trailing, 28)
-        .padding(.bottom, height == .compact ? 96 : 150)
+        .padding(.bottom, height == .compact ? 28 : 150)
         .onChange(of: left) { _, now in if now <= 0, controller.started, !nextDismissed { play(episode) } }
     }
 

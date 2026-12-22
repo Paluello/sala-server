@@ -351,7 +351,10 @@ extension Demo {
 
     static func picture(_ title: String, wide: Bool) -> UIImage? {
         var slug = title.lowercased().split { !$0.isASCII || !$0.isLetter }.joined(separator: "-")
-        slug = seriesArt[slug] ?? slug
+        if let borrowed = seriesArt[slug] {
+            // The borrowed posters carry the film's title: a series uses the wide picture, cut to the poster's shape.
+            return UIImage(named: "demo-\(borrowed)-wide.jpg")
+        }
         return UIImage(named: "demo-\(slug)-\(wide ? "wide" : "poster").jpg")
     }
 }

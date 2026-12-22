@@ -35,7 +35,12 @@ jobs:
 
   # Il ponte iroh dell'app contro quello vero di Sala-server, passando da un Jellyfin finto.
   ponte:
-    runs-on: macos-26
+    # I Mac di GitHub sono spesso occupati: si prova su due tipi, e basta che uno riesca.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

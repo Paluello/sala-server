@@ -92,6 +92,38 @@ final class Riprese: XCTestCase {
         shot("player-episodi")
     }
 
+    func testRitto() {
+        XCUIDevice.shared.orientation = .portrait
+        wait(2)
+        _ = launch("-SalaDemoRoute", "home")
+        wait(9)
+        shot("ritto-home")
+        for wall in ["left", "right"] {
+            _ = launch("-SalaDemoWall", wall)
+            wait(9)
+            shot("ritto-parete-\(wall)")
+        }
+        for panel in ["audio", "subtitles"] {
+            _ = launch("-SalaDemoRoute", "player", "-SalaDemoPanel", panel)
+            wait(8)
+            shot("ritto-player-\(panel)")
+        }
+        _ = launch("-SalaDemoRoute", "player")
+        wait(8)
+        shot("ritto-player")
+        _ = launch("-SalaDemoRoute", "player", "-SalaDemoAround", "YES")
+        wait(8)
+        shot("ritto-in-sala")
+        for route in ["movie", "show", "requests", "all"] {
+            _ = launch("-SalaDemoRoute", route)
+            wait(8)
+            shot("ritto-\(route)")
+        }
+        _ = launch("-SalaDemoRoute", "player", "-SalaDemoItem", "s01-2-5", "-SalaDemoNext", "YES")
+        wait(8)
+        shot("ritto-episodio-successivo")
+    }
+
     func testTelefono() {
         let app = launch("-SalaDemoRoute", "home")
         mark("avvio telefono")

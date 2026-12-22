@@ -101,6 +101,7 @@ jobs:
           shot "$IPAD" in-arrivo -SalaDemoRoute requests
           shot "$IPAD" aggiungi -SalaDemoRoute discover
           shot "$IPAD" aggiungi-ricerca -SalaDemoRoute discover -SalaDemoSearch faro
+          run "$IPAD" testRitto
           shot "$IPHONE" tel-scheda -SalaDemoRoute movie
           shot "$IPHONE" tel-tutti -SalaDemoRoute all
           shot "$IPHONE" tel-serie -SalaDemoRoute series

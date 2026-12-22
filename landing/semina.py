@@ -1,5 +1,9 @@
 """Puts three invented films among the downloads of the simulator, as if they had been downloaded."""
-import json, pathlib, shutil, sys
+
+import json
+import pathlib
+import shutil
+import sys
 
 root = pathlib.Path(sys.argv[1]) / "Library/Application Support/Films"
 art = pathlib.Path(sys.argv[2])
@@ -13,11 +17,22 @@ for id, title, slug, year, minutes, quality, size, seen in films:
     folder.mkdir(parents=True, exist_ok=True)
     ticks = minutes * 60 * 10_000_000
     film = {
-        "movie": {"Id": id, "Name": title, "ProductionYear": year, "RunTimeTicks": ticks, "ImageTags": {"Primary": "demo"},
-                  "BackdropImageTags": ["demo"], "UserData": {"PlaybackPositionTicks": int(ticks * seen), "Played": False}},
+        "movie": {
+            "Id": id,
+            "Name": title,
+            "ProductionYear": year,
+            "RunTimeTicks": ticks,
+            "ImageTags": {"Primary": "demo"},
+            "BackdropImageTags": ["demo"],
+            "UserData": {"PlaybackPositionTicks": int(ticks * seen), "Played": False},
+        },
         "source": {"Id": id + "-src", "Container": "mkv", "MediaStreams": []},
-        "quality": quality, "fileName": "film.mkv", "bytes": size, "finished": True,
-        "position": minutes * 60 * seen, "needsSync": False,
+        "quality": quality,
+        "fileName": "film.mkv",
+        "bytes": size,
+        "finished": True,
+        "position": minutes * 60 * seen,
+        "needsSync": False,
     }
     (folder / "film.json").write_text(json.dumps(film))
     (folder / "film.mkv").write_bytes(b"")

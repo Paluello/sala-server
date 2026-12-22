@@ -33,6 +33,9 @@ final class Projection {
     /// True from the tap on "Guarda" until the camera is back: the page's texts step aside.
     private(set) var leaving = false
     var error: String?
+    /// The server is taking its time to say where the film is: the page offers a way back.
+    private(set) var isSlow = false
+    @ObservationIgnored private var opening: Task<Void, Never>?
     /// The hall of this page; nil where the page is flat.
     var hall: Hall?
     /// Where the camera stands on this page.
@@ -45,11 +48,15 @@ final class Projection {
         error = nil
         withAnimation(.easeOut(duration: 0.3)) { leaving = true }
         hall?.go(.full, pace: 2.7)
-        Task {
+        opening = Task {
+            let slow = Task { try await Task.sleep(for: .seconds(2.5)); withAnimation { isSlow = true } }
+            defer { slow.cancel(); isSlow = false; opening = nil }
             do {
                 async let request = model.playback(of: movie, fromStart: fromStart)
                 if hall != nil { try await Task.sleep(for: .seconds(1.3)) }
-                model.present(try await request, animated: hall == nil)
+                let ready = try await request
+                try Task.checkCancellation()
+                model.present(ready, animated: hall == nil)
             } catch {
                 if !(error is CancellationError) { self.error = model.message(for: error) }
                 hall?.go(seat)
@@ -58,11 +65,32 @@ final class Projection {
         }
     }
 
+    func cancel() { opening?.cancel() }
+
     func closed(model: AppModel) {
         guard leaving else { return }
         hall?.go(model.leftFrom, cut: true)
         hall?.go(seat, pace: 3)
         withAnimation(.easeOut(duration: 0.5).delay(hall == nil ? 0 : 0.5)) { leaving = false }
+    }
+}
+
+/// While a film is slow to open: what is happening, and a way back.
+struct SlowOpening: View {
+    let projection: Projection
+
+    var body: some View {
+        if projection.isSlow {
+            VStack(spacing: 14) {
+                ProgressView().controlSize(.large).tint(.white)
+                Text("Il server ci mette un po' a rispondere.")
+                Button("Annulla") { projection.cancel() }.buttonStyle(.alt)
+            }
+            .padding(24)
+            .background(.regularMaterial, in: .rect(cornerRadius: 26))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity)
+        }
     }
 }
 
@@ -183,6 +211,7 @@ struct FilmPage<Info: View, More: View>: View {
                 .onAppear { projection.hall = nil }
             }
         }
+        .overlay { SlowOpening(projection: projection) }
         .onChange(of: model.playing == nil) { _, closed in if closed { projection.closed(model: model) } }
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarVisibility(projection.leaving ? .hidden : .automatic, for: .navigationBar)

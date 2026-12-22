@@ -63,6 +63,7 @@ struct AllMoviesView: View {
         .navigationTitle("Film")
         .searchable(text: $search, prompt: "Cerca nei tuoi film")
         .toolbar {
+            if AppModel.isPhone { AddButton() }
             Menu {
                 Picker("Ordina per", selection: $sort) {
                     Text("Titolo").tag(MovieSort.name)
@@ -98,7 +99,7 @@ struct AllMoviesView: View {
                 } description: {
                     Text("Nella tua libreria non c'è niente con \"\(search)\".")
                 } actions: {
-                    Button { model.titleToAdd = search; model.tab = .discover } label: { Label("Cercalo tra i film nuovi", systemImage: "plus") }
+                    Button { model.add(search) } label: { Label("Cercalo tra i film nuovi", systemImage: "plus") }
                         .buttonStyle(.main)
                 }
             } else if filter == .saved {

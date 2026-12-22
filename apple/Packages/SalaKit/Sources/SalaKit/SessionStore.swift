@@ -111,6 +111,14 @@ public enum Format {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
+    /// "17 gen 2025" from TMDB's "2025-01-17"; the text as it is when it is not a date.
+    public static func day(_ iso: String) -> String {
+        let parts = iso.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3, (1...12).contains(parts[1]) else { return iso }
+        let months = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"]
+        return "\(parts[2]) \(months[parts[1] - 1]) \(parts[0])"
+    }
+
     public static func remaining(_ movie: Movie) -> String {
         let minutes = max(1, Int(((movie.durationSeconds - movie.resumeSeconds) / 60).rounded()))
         // "Manca 1 h 5 min" but "Mancano 2 h" and "Mancano 40 min".

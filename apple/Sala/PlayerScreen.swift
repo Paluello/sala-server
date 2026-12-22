@@ -36,9 +36,12 @@ enum SubtitleSize: String, CaseIterable {
 @MainActor
 @Observable
 final class VLCController {
-    let player = VLCMediaPlayer()
-    /// Where VLC draws. It stays the same view while it moves between the whole display and the hall's screen.
+    /// A new one for every stream: the old one is stopped aside, see `retire`.
+    @ObservationIgnored private var player = VLCMediaPlayer()
+    /// Where the film is. It stays the same view while it moves between the whole display and the hall's screen;
+    /// inside it, every player draws on a canvas of its own.
     let surface = UIView()
+    @ObservationIgnored private var canvas = UIView()
     /// True once the film's own picture is there.
     var started = false
     let request: PlaybackRequest
@@ -78,6 +81,16 @@ final class VLCController {
     /// After the stream is reopened, the subtitle to turn back on once VLC lists it again.
     @ObservationIgnored private var subtitleToRestore: String?
     @ObservationIgnored private let audioStreams: [MediaStream]
+    @ObservationIgnored private var seeks = SeekQueue()
+    @ObservationIgnored private var seekTimer: Timer?
+    /// After this nobody may talk to VLC: while it stops, any question would freeze the whole app.
+    @ObservationIgnored private var closed = false
+    /// The subtitle files, fetched once for the whole viewing.
+    @ObservationIgnored private var subtitleFiles: [Int: Task<URL?, Never>] = [:]
+    /// Bumped at every stream, so what was meant for the one before is dropped.
+    @ObservationIgnored private var opening = 0
+    /// Subtitles still on their way from Jellyfin.
+    private(set) var subtitlesComing = 0
 
     init(request: PlaybackRequest, reporter: PlaybackReporter) {
         self.request = request
@@ -92,24 +105,32 @@ final class VLCController {
         // VLC adds its own subviews here: keep touches for the SwiftUI layer above.
         surface.isUserInteractionEnabled = false
         surface.alpha = 0
-        player.drawable = surface
         open(at: request.startSeconds)
     }
 
     // MARK: - Opening and closing
 
     private func open(at seconds: Double) {
-        let url = request.url(quality: quality, audioStreamIndex: quality.isConverted ? convertedAudio : nil)
+        opening += 1
+        player = VLCMediaPlayer()
+        canvas = UIView(frame: surface.bounds)
+        canvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        surface.addSubview(canvas)
+        player.drawable = canvas
+        let url = request.url(quality: quality, audioStreamIndex: quality.isConverted ? convertedAudio : nil,
+                              playSessionId: reporter.playSessionId)
         let media = VLCMedia(url: url)
         media.addOption(":network-caching=3000")
+        // 64 MB ahead instead of 16: +30 is often already here, and a network that drops for a while is not noticed.
+        if !request.isLocal, !quality.isConverted { media.addOption(":prefetch-buffer-size=65536") }
         media.addOption(":freetype-rel-fontsize=\(subtitleSize.vlcValue)")
         if seconds > 0 { media.addOption(":start-time=\(Int(seconds))") }
         player.media = media
         reporter.method = quality.isConverted ? "Transcode" : "DirectPlay"
         // Jellyfin's names ("Italiano - AC3 5.1") are clearer than the file's ("Track 1"). VLC lists the
-        // subtitles inside the file first, then the files added beside it.
-        let files = request.subtitleFiles(quality: quality)
-        subtitleNames = MediaStream.names((quality.isConverted ? [] : request.source.embeddedSubtitles) + files)
+        // subtitles inside the file first, then the files in the order they are added.
+        subtitleNames = quality.isConverted ? [] : MediaStream.names(request.source.embeddedSubtitles)
+        seeks.reset()
         time = seconds
         lastTimeMs = -1
         stalledTicks = 0
@@ -119,9 +140,27 @@ final class VLCController {
         failed = false
     }
 
+    /// VLC reads the subtitle files one by one before it shows the film, and Jellyfin may need long to extract them:
+    /// so Sala fetches them by itself while the film starts, and gives them to VLC when they are here.
     private func addSubtitleFiles() {
-        for stream in request.subtitleFiles(quality: quality) {
-            player.addPlaybackSlave(request.subtitleURL(stream), type: .subtitle, enforce: false)
+        let files = request.subtitleFiles(quality: quality), current = opening
+        let inside = quality.isConverted ? [] : request.source.embeddedSubtitles
+        let names = MediaStream.names(inside + files).suffix(files.count)
+        subtitlesComing = files.count
+        for (stream, name) in zip(files, names) {
+            let file = subtitleFiles[stream.index] ?? Task { [request] in await request.fetchSubtitle(stream) }
+            subtitleFiles[stream.index] = file
+            Task { [weak self] in
+                let url = await file.value
+                guard let self, !self.closed, self.opening == current else { return }
+                self.subtitlesComing -= 1
+                guard let url else {
+                    self.subtitleFiles[stream.index] = nil   // the next stream tries again
+                    return
+                }
+                self.subtitleNames.append(name)
+                self.player.addPlaybackSlave(url, type: .subtitle, enforce: false)
+            }
         }
     }
 
@@ -146,26 +185,46 @@ final class VLCController {
         currentAudio = 1
     }
 
-    /// Stops off the main thread: VLC's stop can take seconds on a network file, and the screen must close at once.
     func close() {
+        guard !closed else { return }
+        closed = true
         timer?.invalidate()
         timer = nil
+        seekTimer?.invalidate()
+        seekTimer = nil
+        subtitleFiles.values.forEach { $0.cancel() }
         reporter.stop(seconds: time)
         if quality.isConverted { reporter.stopConversion() }
         UIApplication.shared.isIdleTimerDisabled = false
-        nonisolated(unsafe) let player = player
-        player.pause()
+        retire()
+        request.dropSubtitles()
+    }
+
+    /// Lets the current player go. Stopping can take seconds, and forever when the network died during a conversion;
+    /// meanwhile every question to that player waits too. So it happens aside, and the player is never touched again.
+    private func retire() {
+        nonisolated(unsafe) let old = player
+        let view = canvas
+        old.pause()
+        view.isHidden = true
         DispatchQueue.global(qos: .userInitiated).async {
-            player.stop()
-            player.drawable = nil
+            old.stop()
+            // The view must be let go on the main thread.
+            DispatchQueue.main.async {
+                old.drawable = nil
+                view.removeFromSuperview()
+            }
         }
     }
 
     /// Opens the stream again where it was, after a change only a new stream can make.
     private func reopen() {
+        guard !closed else { return }
         let at = time
-        subtitleToRestore = subtitleTracks.first { $0.id == currentSubtitle }?.name
-        player.stop()
+        subtitleToRestore = subtitleTracks.first { $0.id == currentSubtitle }?.name ?? subtitleToRestore
+        if reporter.method == "Transcode" { reporter.stopConversion() }
+        reporter.newSession()   // another stream, another name: ending the old one must not end the new one
+        retire()
         open(at: at)
         player.play()
         addSubtitleFiles()
@@ -177,25 +236,47 @@ final class VLCController {
     // MARK: - Controls
 
     func togglePlay() {
+        guard !closed else { return }
         if player.isPlaying { player.pause() } else { player.play() }
         reporter.progress(seconds: time, paused: player.isPlaying)
     }
 
-    func seek(to seconds: Double) {
+    func seek(to seconds: Double) { ask(seconds, final: true) }
+
+    func skip(_ delta: Double) { ask(time + delta, final: false) }
+
+    private func ask(_ seconds: Double, final: Bool) {
+        guard !closed else { return }
         let target = max(0, min(seconds, length > 0 ? length - 1 : seconds))
-        player.time = VLCTime(int: Int32(target * 1000))
         time = target
+        if Demo.isOn { return }
+        seeks.ask(target, at: CACurrentMediaTime(), final: final)
+        moveSeeks()
+        guard seekTimer == nil else { return }
+        // Only while a jump is under way: a closer look than `tick`.
+        seekTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.moveSeeks() }
+        }
     }
 
-    func skip(_ delta: Double) { seek(to: time + delta) }
+    private func moveSeeks() {
+        guard !closed else { return }
+        let clock = Double(player.time.intValue) / 1000
+        if let target = seeks.next(clock: clock, paused: player.state == .paused, now: CACurrentMediaTime()) {
+            player.time = VLCTime(int: Int32(target * 1000))
+        }
+        if seeks.destination == nil {
+            seekTimer?.invalidate()
+            seekTimer = nil
+        }
+    }
 
     func setQuality(_ value: StreamQuality) {
-        guard value != quality else { return }
+        guard !closed, value != quality else { return }
         if !quality.isConverted, let position = audioTracks.firstIndex(where: { $0.id == currentAudio }),
            position < audioStreams.count {
             convertedAudio = audioStreams[position].index   // keep the language you were listening to
         }
-        if quality.isConverted { reporter.stopConversion() }
         quality = value
         reopen()
     }
@@ -223,7 +304,6 @@ final class VLCController {
     func chooseAudio(_ id: Int32) {
         if quality.isConverted {
             guard Int(id) != convertedAudio else { return }
-            reporter.stopConversion()
             convertedAudio = Int(id)
             reopen()
         } else {
@@ -271,6 +351,7 @@ final class VLCController {
 
     /// Fill crops the picture to the screen's shape instead of leaving black bands.
     private func applyFill() {
+        guard !closed else { return }
         guard fillScreen, viewSize.width > 0, viewSize.height > 0 else {
             player.videoCropGeometry = nil
             return
@@ -283,6 +364,7 @@ final class VLCController {
     // MARK: - Reading VLC
 
     private func tick() {
+        guard !closed else { return }
         let state = player.state
         isPlaying = player.isPlaying
         if state == .error { failed = true }
@@ -293,11 +375,13 @@ final class VLCController {
         if current != lastTimeMs {
             lastTimeMs = current
             stalledTicks = 0
-            if current > 0 { time = Double(current) / 1000 }
+            if current > 0, seeks.destination == nil { time = Double(current) / 1000 }
         } else if player.isPlaying || state == .opening || state == .buffering {
             stalledTicks += 1
         }
-        isBuffering = (lastTimeMs <= 0 && !failed) || stalledTicks >= 2
+        // A jump shows the spinner at once: the picture stands still until the new point is here.
+        let jumping = seeks.destination != nil && state != .paused
+        isBuffering = ((lastTimeMs <= 0 || jumping) && !failed) || stalledTicks >= 2
         waitingTicks = isBuffering ? waitingTicks + 1 : 0
         if isSlow != (waitingTicks >= 20) { isSlow = waitingTicks >= 20 }
         if !started, !isBuffering {
@@ -347,11 +431,12 @@ struct VLCVideoView: UIViewRepresentable {
 
 /// The panels that open from the bar under the timeline, one per subject, like Prime Video.
 enum PlayerPanel: String, Identifiable {
-    case audio, subtitles, quality, speed
+    case audio, subtitles, quality, speed, episodes
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .episodes: "Episodi"
         case .audio: "Audio"
         case .subtitles: "Sottotitoli"
         case .quality: "Qualità"
@@ -376,6 +461,11 @@ struct PlayerScreen: View {
     @State private var around = false
     @State private var picture: UIImage?
     @State private var closing = false
+    /// Series: the episodes of this season, and the one that plays after this.
+    @State private var seasonEpisodes: [Movie] = []
+    @State private var nextEpisode: Movie?
+    /// "Episodio successivo" was put away for this episode: the player closes at the end as for a film.
+    @State private var nextDismissed = false
 
     init(request: PlaybackRequest, client: JellyfinClient) {
         self.request = request
@@ -436,11 +526,16 @@ struct PlayerScreen: View {
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .padding(.bottom, height == .compact ? 110 : 170)
             }
+            // iPhone on its side has no room beside the controls: there the card waits for them to hide.
+            if let nextEpisode, inCredits, !nextDismissed, !closing, panel == nil, !(showControls && height == .compact) {
+                nextCard(nextEpisode).transition(.opacity)
+            }
             if let panel {
                 panelView(panel)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .allowsHitTesting(!closing)
         .statusBarHidden(!showControls)
         .persistentSystemOverlays(showControls ? .automatic : .hidden)
         .tint(.white)
@@ -449,6 +544,7 @@ struct PlayerScreen: View {
             openHall()
             controller.start()
             if Demo.isOn { panel = Demo.value(after: "-SalaDemoPanel").flatMap(PlayerPanel.init) } else { scheduleHide() }
+            if Demo.arguments.contains("-SalaDemoNext"), height == .compact { showControls = false }
         }
         .task {
             picture = await model.picture(of: request.movie)
@@ -456,7 +552,95 @@ struct PlayerScreen: View {
         }
         .onChange(of: controller.started) { runHall() }
         .onChange(of: phase) { if phase == .background { hall?.isRunning = false } else { runHall() } }
-        .onChange(of: controller.ended) { _, ended in if ended { close() } }
+        .onChange(of: controller.ended) { _, ended in
+            guard ended else { return }
+            if let nextEpisode, !nextDismissed { play(nextEpisode) } else { close() }
+        }
+        .task { await loadEpisodes() }
+        // Screenshots: the iPhone turns after the player opens, so the controls step aside once it is on its side.
+        .onChange(of: height) { if Demo.arguments.contains("-SalaDemoNext"), height == .compact { showControls = false } }
+    }
+
+    // MARK: - Series
+
+    private func loadEpisodes() async {
+        let episode = request.movie
+        guard episode.isEpisode, let seriesId = episode.seriesId, let client = model.client, let session = model.session else { return }
+        guard let all = try? await client.episodes(userId: session.userId, seriesId: seriesId) else {
+            // Offline: only the episodes kept on the device can follow.
+            let kept = Downloads.shared.ready.map(\.movieNow).filter { $0.seriesId == seriesId }
+                .sorted { ($0.parentIndexNumber ?? 0, $0.indexNumber ?? 0) < ($1.parentIndexNumber ?? 0, $1.indexNumber ?? 0) }
+            seasonEpisodes = kept.filter { $0.parentIndexNumber == episode.parentIndexNumber }
+            nextEpisode = JellyfinClient.next(after: episode, in: kept)
+            return
+        }
+        seasonEpisodes = all.filter { $0.parentIndexNumber == episode.parentIndexNumber }
+        nextEpisode = JellyfinClient.next(after: episode, in: all)
+    }
+
+    /// The credits are rolling: the last 40 seconds, or the last 3% of a long episode.
+    private var inCredits: Bool {
+        guard controller.length > 120, controller.started else { return Demo.arguments.contains("-SalaDemoNext") }
+        let left = controller.length - controller.time
+        return left > 0 && left < max(40, controller.length * 0.03)
+    }
+
+    /// Netflix, Disney+ and Prime show the next episode over the credits with a countdown: so does Sala.
+    private func nextCard(_ episode: Movie) -> some View {
+        let left = max(0, Int((controller.length - controller.time).rounded(.up)))
+        let countdown = min(10, left)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Episodio successivo").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+            Text([episode.episodeCode, episode.name].compactMap { $0 }.joined(separator: " · "))
+                .font(.headline)
+                .lineLimit(2)
+            HStack(spacing: 10) {
+                Button { play(episode) } label: {
+                    Label(controller.started && left <= 10 ? "Guarda fra \(countdown) s" : "Guarda ora", systemImage: "play.fill")
+                }
+                .buttonStyle(.main)
+                Button("Titoli di coda") { withAnimation(.easeOut(duration: 0.2)) { nextDismissed = true } }
+                    .buttonStyle(.alt)
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: 380, alignment: .leading)
+        .background(.regularMaterial, in: .rect(cornerRadius: 26))
+        .environment(\.colorScheme, .dark)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .padding(.trailing, 28)
+        .padding(.bottom, height == .compact ? 28 : 150)
+        .onChange(of: left) { _, now in if now <= 0, controller.started, !nextDismissed { play(episode) } }
+    }
+
+    @ViewBuilder private var episodesPanel: some View {
+        ForEach(seasonEpisodes) { episode in
+            row([episode.episodeCode, episode.name].compactMap { $0 }.joined(separator: " · "),
+                detail: episode.isWatched ? "Visto" : (episode.canResume ? Format.remaining(episode) : nil),
+                selected: episode.id == request.movie.id) {
+                if episode.id != request.movie.id { play(episode) }
+            }
+        }
+        if seasonEpisodes.isEmpty { note("Gli episodi della stagione compaiono appena Jellyfin risponde.") }
+    }
+
+    /// Goes straight to another episode, without walking back to the hall in between.
+    private func play(_ episode: Movie) {
+        guard !closing else { return }
+        hideTask?.cancel()
+        closing = true
+        controller.surface.alpha = 0
+        controller.close()
+        Task {
+            if let next = try? await model.playback(of: episode, fromStart: false) {
+                model.present(next, animated: false)
+                model.playerClosed()
+            } else {
+                model.leftFrom = around ? .theatre : .full
+                model.present(nil, animated: hall == nil)
+                model.playerClosed()
+            }
+        }
     }
 
     // MARK: - The hall around the film
@@ -508,7 +692,7 @@ struct PlayerScreen: View {
                             .glassEffect(.regular.interactive(), in: .circle)
                     }
                     .accessibilityLabel("Chiudi")
-                    Text(request.movie.title).font(.headline).lineLimit(1)
+                    Text(request.movie.fullTitle).font(.headline).lineLimit(1)
                     Spacer()
                     if hall != nil {
                         Button { setAround(!around) } label: {
@@ -578,6 +762,7 @@ struct PlayerScreen: View {
             barButton(.subtitles, "Sottotitoli", controller.currentSubtitle >= 0 ? "captions.bubble.fill" : "captions.bubble")
             if !request.isLocal { barButton(.quality, controller.quality == .original ? "Qualità" : controller.quality.label, "dial.medium") }
             barButton(.speed, controller.rate == 1 ? "Velocità" : Self.rateText(controller.rate), "gauge.with.dots.needle.67percent")
+            if request.movie.isEpisode { barButton(.episodes, "Episodi", "rectangle.stack") }
             Spacer(minLength: 0)
             if !around {
                 Button { controller.setFill(!controller.fillScreen); scheduleHide() } label: {
@@ -629,6 +814,7 @@ struct PlayerScreen: View {
                         case .subtitles: subtitlesPanel
                         case .quality: qualityPanel
                         case .speed: speedPanel
+                        case .episodes: episodesPanel
                         }
                     }
                 }
@@ -667,6 +853,8 @@ struct PlayerScreen: View {
             note(request.source.subtitles.isEmpty
                  ? "Jellyfin non ha sottotitoli per questo film."
                  : "I sottotitoli compaiono appena il film parte.")
+        } else if controller.subtitlesComing > 0 {
+            note("Altri sottotitoli stanno arrivando da Jellyfin.")
         }
         if controller.quality.isConverted, request.source.subtitles.contains(where: \.isGraphicSubtitle) {
             note("I sottotitoli in immagini (Blu-ray) si vedono solo con la qualità Originale.")

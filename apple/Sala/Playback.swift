@@ -13,10 +13,8 @@ struct PlaybackRequest: Identifiable {
     var folder: URL? = nil
     var fileName = ""
     var isLocal: Bool { folder != nil }
-    /// One id for the whole viewing: Jellyfin ties the conversion and the "continua a guardare" reports to it.
-    let playSessionId = UUID().uuidString
 
-    func url(quality: StreamQuality, audioStreamIndex: Int?) -> URL {
+    func url(quality: StreamQuality, audioStreamIndex: Int?, playSessionId: String) -> URL {
         if let folder { return folder.appending(path: fileName) }
         if quality.isConverted {
             return JellyfinURLs.converted(session: session, deviceId: deviceId, itemId: movie.id, mediaSourceId: source.id,
@@ -39,6 +37,27 @@ struct PlaybackRequest: Identifiable {
         if let folder { return folder.appending(path: SavedFilm.subtitleName(stream)) }
         return JellyfinURLs.externalSubtitle(session: session, itemId: movie.id, mediaSourceId: source.id, stream: stream)
     }
+
+    private var subtitleFolder: URL { FileManager.default.temporaryDirectory.appending(path: "sottotitoli-\(id.uuidString)") }
+
+    /// Brings one subtitle file here. Jellyfin reads the whole film to extract one the first time: it can take minutes.
+    func fetchSubtitle(_ stream: MediaStream) async -> URL? {
+        let remote = subtitleURL(stream)
+        if isLocal { return remote }
+        do {
+            let (file, response) = try await URLSession.shared.download(for: URLRequest(url: remote, timeoutInterval: 300))
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            let place = subtitleFolder.appending(path: "\(stream.index).\(remote.pathExtension)")
+            try FileManager.default.createDirectory(at: subtitleFolder, withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: place)
+            try FileManager.default.moveItem(at: file, to: place)
+            return place
+        } catch {
+            return nil
+        }
+    }
+
+    func dropSubtitles() { try? FileManager.default.removeItem(at: subtitleFolder) }
 }
 
 /// Tells Jellyfin where the person is, so "continua a guardare" matches on every device.
@@ -46,7 +65,8 @@ final class PlaybackReporter: @unchecked Sendable {
     private let client: JellyfinClient
     private let itemId: String
     private let sourceId: String
-    private let playSessionId: String
+    /// One id for each stream: Jellyfin ties the conversion and the "continua a guardare" reports to it.
+    private(set) var playSessionId = UUID().uuidString
     private let deviceId: String
     /// "DirectPlay" for the original file, "Transcode" while Jellyfin converts it.
     var method = "DirectPlay"
@@ -55,9 +75,10 @@ final class PlaybackReporter: @unchecked Sendable {
         self.client = client
         self.itemId = request.movie.id
         self.sourceId = request.source.id
-        self.playSessionId = request.playSessionId
         self.deviceId = request.deviceId
     }
+
+    func newSession() { playSessionId = UUID().uuidString }
 
     /// Frees the NAS from a conversion nobody is watching any more.
     func stopConversion() {

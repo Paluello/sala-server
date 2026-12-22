@@ -24,15 +24,11 @@ permissions:
   contents: write
 
 jobs:
+  # SalaKit non usa niente di Apple: si prova su Linux, dove Swift c'è già e non si aspetta un Mac.
   salakit-tests:
-    runs-on: macos-26
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Select newest Xcode 26
-        run: |
-          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
-          if [ -z "$XCODE" ]; then echo "No Xcode 26 on this runner"; exit 1; fi
-          sudo xcode-select -s "$XCODE"
       - name: Test SalaKit
         working-directory: apple/Packages/SalaKit
         run: swift test
@@ -159,7 +155,7 @@ jobs:
             xcrun simctl launch "$device" me.paluello.sala -SalaDemo "$@"
             sleep 9
             xcrun simctl io "$device" screenshot "docs/screens/$name.png"
-            if { [ "$device" = "$IPAD" ] && [ -n "$landscape" ]; } || [ "$name" = iphone-player ]; then
+            if { [ "$device" = "$IPAD" ] && [ -n "$landscape" ]; } || [ "$name" = iphone-player ] || [ "$name" = iphone-episodio-successivo ]; then
               sips -r 270 "docs/screens/$name.png" > /dev/null
             fi
           }
@@ -186,6 +182,9 @@ jobs:
             phone iphone-scheda -SalaDemoRoute movie
             phone iphone-player -SalaDemoRoute player
             phone iphone-tutti -SalaDemoRoute all
+            phone iphone-serie -SalaDemoRoute series
+            phone iphone-serie-scheda -SalaDemoRoute show
+            phone iphone-episodio-successivo -SalaDemoRoute player -SalaDemoItem s01-2-5 -SalaDemoNext
             phone iphone-aggiungi -SalaDemoRoute discover
             phone iphone-in-arrivo -SalaDemoRoute requests
             phone iphone-impostazioni -SalaDemoRoute settings
@@ -204,6 +203,10 @@ jobs:
           pad in-sala -SalaDemoRoute player -SalaDemoAround
           pad player -SalaDemoRoute player -SalaDemoPanel subtitles
           pad tutti -SalaDemoRoute all
+          pad serie -SalaDemoRoute series
+          pad serie-scheda -SalaDemoRoute show
+          pad episodio-successivo -SalaDemoRoute player -SalaDemoItem s01-2-5 -SalaDemoNext
+          pad aggiungi-serie -SalaDemoRoute discover -SalaDemoSearch porto
           pad aggiungi -SalaDemoRoute discover
           pad in-arrivo -SalaDemoRoute requests
           pad impostazioni -SalaDemoRoute settings

@@ -125,7 +125,10 @@ struct RequestCard: View {
                 .frame(width: wide ? 190 : 124)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                Text(request.title).font(.title3.weight(.semibold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                Text(request.name).font(.title3.weight(.semibold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                if let episodes = request.episodesText {
+                    Text(episodes).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 if request.state == "downloading" {
                     Text(request.progress, format: .percent.precision(.fractionLength(0)))
                         .font(.largeTitle.bold().monospacedDigit())
@@ -139,7 +142,7 @@ struct RequestCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .contain)
-        .confirmationDialog("Annullare \(request.title)?", isPresented: $confirmCancel, titleVisibility: .visible) {
+        .confirmationDialog("Annullare \(request.name)?", isPresented: $confirmCancel, titleVisibility: .visible) {
             Button("Annulla la richiesta", role: .destructive) { act { try await $0.cancel(requestId: request.id) } }
             Button("Lascia stare", role: .cancel) {}
         }
@@ -149,7 +152,7 @@ struct RequestCard: View {
         if request.state == "needs_pick" {
             NavigationLink("Scegli la copia", value: request.id).buttonStyle(.main)
         }
-        if request.state == "failed" {
+        if request.state == "failed" || (request.isSeason && request.canRetry == true && !request.isAlive) {
             Button("Riprova") { act { try await $0.retry(requestId: request.id) } }.buttonStyle(.main)
         }
         if request.isAlive {

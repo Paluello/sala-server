@@ -21,12 +21,30 @@ final class HomeShelf {
         return (resume.prefix(2) + latest).filter { ids.insert($0.id).inserted }.prefix(6).map { $0 }
     }
 
+    /// Films and episodes left halfway, then the next episode of each series being followed: one card per series,
+    /// the one started first. Like "Prossimi" in the Apple TV app.
+    static func continuing(started: [Movie], upNext: [Movie]) -> [Movie] {
+        var series = Set<String>()
+        var out: [Movie] = []
+        for item in started + upNext {
+            if let id = item.seriesId, item.isEpisode {
+                guard series.insert(id).inserted else { continue }
+            }
+            if !out.contains(where: { $0.id == item.id }) { out.append(item) }
+        }
+        return out
+    }
+
     func load(_ model: AppModel) async {
         guard let client = model.client, let session = model.session else { return }
         do {
-            async let r = client.resumeMovies(userId: session.userId)
+            async let r = client.resumeItems(userId: session.userId)
             async let l = client.latestMovies(userId: session.userId)
-            (resume, latest) = try await (r, l)
+            let (started, added) = try await (r, l)
+            // Without the series' next episodes Home still works: they are a bonus.
+            let upNext = (try? await client.nextUp(userId: session.userId, limit: 12)) ?? []
+            resume = Self.continuing(started: started, upNext: upNext)
+            latest = added
             error = nil
             offline = false
         } catch is CancellationError {
@@ -90,6 +108,7 @@ struct HallHome: View {
                 .modifier(RunsHall(hall: hall))
                 .accessibilityRepresentation { posterButtons }
             if !projection.leaving { overlay.transition(.opacity) }
+            SlowOpening(projection: projection)
         }
         .ignoresSafeArea()
         .toolbarVisibility(projection.leaving ? .hidden : .automatic, for: .tabBar)
@@ -155,12 +174,13 @@ struct HallHome: View {
                     .frame(width: geo.size.width)
                     .allowsHitTesting(false)
                 VStack(spacing: 12) {
-                    Text(film.title)
+                    Text(film.shelfTitle)
                         .font(.title(wide ? 62 : 76))
                         .lineLimit(2)
                         .minimumScaleFactor(0.6)
                         .multilineTextAlignment(.center)
                         .accessibilityAddTraits(.isHeader)
+                    EpisodeLine(movie: film)
                     FilmFacts(movie: film)
                     Remaining(movie: film)
                     HStack(spacing: 12) {
@@ -227,7 +247,7 @@ struct HallHome: View {
     private var posterButtons: some View {
         VStack {
             ForEach(shelf.resume.prefix(Hall.wallLimit)) { movie in
-                Button("\(movie.title), \(Format.remaining(movie))") { putOnScreen(movie.id) }
+                Button("\(movie.fullTitle), \(Format.remaining(movie))") { putOnScreen(movie.id) }
             }
             ForEach(shelf.latest.prefix(Hall.wallLimit)) { movie in
                 Button("\(movie.title), \(shelf.latestTitle.lowercased())") { putOnScreen(movie.id) }
@@ -325,6 +345,7 @@ struct FlatHome: View {
             .padding(.bottom, 30)
         }
         .background(Color.black)
+        .overlay { SlowOpening(projection: projection) }
         .refreshable { await shelf.load(model) }
         .onChange(of: model.playing == nil) { _, closed in if closed { projection.closed(model: model) } }
         .task(id: shelf.featured.map(\.id)) {
@@ -361,12 +382,13 @@ struct FlatHome: View {
             .frame(maxWidth: 700)
 
             VStack(spacing: 9) {
-                Text(film.title)
+                Text(film.shelfTitle)
                     .font(.title(46))
                     .lineLimit(2)
                     .minimumScaleFactor(0.7)
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
+                EpisodeLine(movie: film)
                 FilmFacts(movie: film)
                 Remaining(movie: film)
                 HStack(spacing: 12) {

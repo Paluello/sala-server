@@ -106,7 +106,7 @@ struct PosterCell: View {
             }
             .contentShape(.rect)
             .accessibilityElement()
-            .accessibilityLabel(movie.canResume ? "\(movie.title), \(Format.remaining(movie))" : movie.title)
+            .accessibilityLabel(movie.canResume ? "\(movie.fullTitle), \(Format.remaining(movie))" : movie.fullTitle)
             .accessibilityAddTraits(.isButton)
     }
 }

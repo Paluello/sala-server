@@ -116,6 +116,20 @@ extension JellyfinClient {
         return ordered[index + 1]
     }
 
+    /// The episode the series' page offers first: one left halfway (the latest), else the first not seen after the
+    /// last one seen, else the first. Specials only when there is nothing else.
+    public static func upNext(in all: [Movie]) -> Movie? {
+        let ordered = all.filter { ($0.parentIndexNumber ?? 0) > 0 }
+        let pool = ordered.isEmpty ? all : ordered
+        if let halfway = pool.filter(\.canResume).max(by: { ($0.userData?.lastPlayedDate ?? "") < ($1.userData?.lastPlayedDate ?? "") }) {
+            return halfway
+        }
+        if let last = pool.lastIndex(where: \.isWatched) {
+            return pool[(last + 1)...].first { !$0.isWatched } ?? pool.first { !$0.isWatched }
+        }
+        return pool.first
+    }
+
     /// Seen or not seen, the same on every client.
     public func setWatched(userId: String, itemId: String, _ watched: Bool) async throws -> UserData {
         try decode(try await send(request(watched ? "POST" : "DELETE", "Users/\(userId)/PlayedItems/\(itemId)")))

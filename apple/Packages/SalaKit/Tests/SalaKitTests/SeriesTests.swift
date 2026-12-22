@@ -64,6 +64,29 @@ final class SeriesTests: XCTestCase {
         XCTAssertEqual(query(up, "seriesId"), "s1")
     }
 
+    func testDay() {
+        XCTAssertEqual(Format.day("2025-01-17"), "17 gen 2025")
+        XCTAssertEqual(Format.day("presto"), "presto")
+    }
+
+    func testUpNext() throws {
+        func ep(_ id: String, _ season: Int, _ n: Int, played: Bool = false, at: Int64 = 0, date: String? = nil) -> Movie {
+            Movie(id: id, name: id, runTimeTicks: 30_000_000_000,
+                  userData: UserData(playbackPositionTicks: at, played: played, lastPlayedDate: date),
+                  type: "Episode", parentIndexNumber: season, indexNumber: n)
+        }
+        let fresh = [ep("sp", 0, 1), ep("a", 1, 1), ep("b", 1, 2)]
+        XCTAssertEqual(JellyfinClient.upNext(in: fresh)?.id, "a")
+        let going = [ep("a", 1, 1, played: true), ep("b", 1, 2, played: true), ep("c", 2, 1), ep("d", 2, 2)]
+        XCTAssertEqual(JellyfinClient.upNext(in: going)?.id, "c")
+        let halfway = [ep("a", 1, 1, played: true), ep("b", 1, 2, at: 600_000_000, date: "2026-12-01"),
+                       ep("c", 1, 3, at: 900_000_000, date: "2026-12-20")]
+        XCTAssertEqual(JellyfinClient.upNext(in: halfway)?.id, "c")
+        let skipped = [ep("a", 1, 1), ep("b", 1, 2, played: true), ep("c", 1, 3, played: true)]
+        XCTAssertEqual(JellyfinClient.upNext(in: skipped)?.id, "a", "after the last seen, back to the first not seen")
+        XCTAssertNil(JellyfinClient.upNext(in: []))
+    }
+
     func testSeriesListAndResume() async throws {
         let transport = MockTransport { _ in (200, json(#"{"Items":[],"TotalRecordCount":0}"#)) }
         let client = JellyfinClient(session: testSession, identity: testIdentity, transport: transport)

@@ -22,9 +22,18 @@ final class AppModel {
 
     /// Bumped after playback stops, so lists reload their "continua a guardare" state.
     var libraryVersion = 0
-    var tab: SidebarItem = Demo.isOn ? (SidebarItem(rawValue: Demo.route) ?? .home) : .home
+    var tab: SidebarItem = Demo.isOn ? (Demo.route == "show" ? .series : SidebarItem(rawValue: Demo.route) ?? .home) : .home
     /// A title looked for in vain in the library, to look for among the new films.
     var titleToAdd: String?
+    /// iPhone: "Aggiungi" is a + at the top of Film and Serie and opens as a sheet (the bar holds five tabs).
+    var adding = false
+    static var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+
+    /// Opens "Aggiungi", with a title already typed when there is one.
+    func add(_ title: String? = nil) {
+        titleToAdd = title
+        if Self.isPhone { adding = true } else { tab = .discover }
+    }
     /// Bumped after a new request, so "In arrivo" reloads at once.
     var requestsVersion = 0
     /// Films on their way, for the badge on "In arrivo".
@@ -46,6 +55,8 @@ final class AppModel {
     var curtainAgain = 0
     /// Films already asked to Sala-server, by TMDB number.
     var requested: Set<Int> = []
+    /// Series with a season on its way, by TMDB number.
+    var requestedSeries: Set<Int> = []
 
     /// Only iPad (and Mac) has the 3D hall; it stays the same one for the whole life of the app.
     @ObservationIgnored private(set) lazy var homeHall: Hall? = Self.hasHall ? Hall(curtainClosed: true) : nil
@@ -69,6 +80,7 @@ final class AppModel {
         hallFollows = defaults.object(forKey: "hallFollows") as? Bool ?? true
         identity = ClientIdentity(deviceName: UIDevice.current.model, deviceId: deviceId, appVersion: Self.appVersion)
         if Demo.isOn {
+            if Demo.route == "discover", Self.isPhone { tab = .all; adding = true }
             if Demo.route != "login" {
                 session = Demo.session
                 client = JellyfinClient(session: Demo.session, identity: identity, transport: DemoTransport())
@@ -135,12 +147,17 @@ final class AppModel {
 
     var isDemo: Bool { Demo.isOn }
 
+    /// An episode shows its series' poster: on a shelf you recognise the series, not the frame.
     func posterURL(_ movie: Movie, width: Int = 400) -> URL? {
-        session.flatMap { JellyfinURLs.poster(session: $0, movie: movie, maxWidth: width) }
+        session.flatMap { JellyfinURLs.seriesPoster(session: $0, item: movie, maxWidth: width) }
     }
 
     func backdropURL(_ movie: Movie, width: Int = 1600) -> URL? {
-        session.flatMap { JellyfinURLs.backdrop(session: $0, movie: movie, maxWidth: width) }
+        session.flatMap { JellyfinURLs.wide(session: $0, item: movie, maxWidth: width) }
+    }
+
+    func stillURL(_ episode: Movie, width: Int = 480) -> URL? {
+        session.flatMap { JellyfinURLs.still(session: $0, episode: episode, maxWidth: width) }
     }
 
     /// The wide picture of a film, or its poster when it has none.
@@ -167,12 +184,21 @@ final class AppModel {
 
     func noteRequests(_ list: [DownloadRequest]) {
         activeRequests = list.filter(\.isAlive).count
-        requested = Set(list.filter(\.isAlive).map(\.tmdbId))
+        requested = Set(list.filter { $0.isAlive && !$0.isSeason }.map(\.tmdbId))
+        requestedSeries = Set(list.filter { $0.isAlive && $0.isSeason }.map(\.tmdbId))
     }
 
     // MARK: - Watching
 
-    struct NoFile: LocalizedError { var errorDescription: String? { "Questo film non ha un file da riprodurre." } }
+    struct NoFile: LocalizedError { var errorDescription: String? { "Non c'è un file da riprodurre." } }
+
+    /// Marks a film or an episode seen or not seen on Jellyfin, and refreshes the lists.
+    func setWatched(_ item: Movie, _ watched: Bool) async throws -> Movie {
+        guard let client, let session else { throw CancellationError() }
+        let data = try await client.setWatched(userId: session.userId, itemId: item.id, watched)
+        libraryVersion += 1
+        return item.with(userData: data)
+    }
 
     /// Everything the player needs. Lists carry no files, so the whole film is asked for when it is missing.
     func playback(of movie: Movie, fromStart: Bool) async throws -> PlaybackRequest {

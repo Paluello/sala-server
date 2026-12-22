@@ -189,6 +189,10 @@ jobs:
           pad in-sala -SalaDemoRoute player -SalaDemoAround
           pad player -SalaDemoRoute player -SalaDemoPanel subtitles
           pad tutti -SalaDemoRoute all
+          pad serie -SalaDemoRoute series
+          pad serie-scheda -SalaDemoRoute show
+          pad episodio-successivo -SalaDemoRoute player -SalaDemoItem s01-2-5 -SalaDemoNext
+          pad aggiungi-serie -SalaDemoRoute discover -SalaDemoSearch porto
           pad aggiungi -SalaDemoRoute discover
           pad in-arrivo -SalaDemoRoute requests
           pad impostazioni -SalaDemoRoute settings
@@ -197,6 +201,9 @@ jobs:
           phone iphone-scheda -SalaDemoRoute movie
           phone iphone-player -SalaDemoRoute player
           phone iphone-tutti -SalaDemoRoute all
+          phone iphone-serie -SalaDemoRoute series
+          phone iphone-serie-scheda -SalaDemoRoute show
+          phone iphone-episodio-successivo -SalaDemoRoute player -SalaDemoItem s01-2-5 -SalaDemoNext
           pad aggiungi-ricerca -SalaDemoRoute discover -SalaDemoSearch faro
           phone iphone-aggiungi -SalaDemoRoute discover
           phone iphone-in-arrivo -SalaDemoRoute requests

@@ -8,6 +8,7 @@ struct DiscoverView: View {
     @State private var query = Demo.isOn ? (Demo.value(after: "-SalaDemoSearch") ?? "") : ""
     @State private var results: [CatalogMovie] = []
     @State private var trending: [CatalogMovie] = []
+    @State private var trendingSeries: [CatalogMovie] = []
     @State private var searching = false
     @State private var error: String?
 
@@ -19,7 +20,7 @@ struct DiscoverView: View {
                 ServerConnectView()
             } else {
                 ScrollView {
-                    Text("Film che non hai ancora. Scegline uno e Sala-server lo cerca e lo mette nella tua libreria.")
+                    Text("Film e serie che non hai ancora. Scegline uno e Sala-server lo cerca e lo mette nella tua libreria.")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: 620, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -28,28 +29,31 @@ struct DiscoverView: View {
                     if term.isEmpty {
                         if trending.isEmpty {
                             ContentUnavailableView {
-                                Label("Che film vuoi aggiungere?", systemImage: "plus")
+                                Label("Che cosa vuoi aggiungere?", systemImage: "plus")
                             } description: {
                                 Text("Scrivi il titolo nel campo di ricerca.")
                             }
                             .padding(.top, 120)
                         } else {
-                            grid("Di tendenza questa settimana", trending)
+                            grid("Film di tendenza questa settimana", trending)
+                            if !trendingSeries.isEmpty { grid("Serie di tendenza questa settimana", trendingSeries) }
                         }
                     } else if let error {
                         ErrorBox(message: error) { Task { await search() } }.padding(.top, 120)
                     } else if !searching, results.isEmpty {
-                        ContentUnavailableView("Nessun film con questo titolo", systemImage: "magnifyingglass",
+                        ContentUnavailableView("Niente con questo titolo", systemImage: "magnifyingglass",
                                                description: Text("Prova con una parola sola, o con il titolo originale."))
                             .padding(.top, 120)
                     } else {
-                        let new = results.filter { $0.inLibrary != true }, owned = results.filter { $0.inLibrary == true }
-                        if !new.isEmpty { grid("Da aggiungere", new) }
-                        if !owned.isEmpty { grid("Li hai già", owned) }
+                        let films = results.filter { !$0.isSeries }, shows = results.filter(\.isSeries)
+                        let new = films.filter { $0.inLibrary != true }, owned = films.filter { $0.inLibrary == true }
+                        if !new.isEmpty { grid("Film", new) }
+                        if !shows.isEmpty { grid("Serie", shows) }
+                        if !owned.isEmpty { grid("Film che hai già", owned) }
                     }
                 }
                 .overlay { if searching && results.isEmpty { ProgressView() } }
-                .searchable(text: $query, prompt: "Titolo di un film nuovo")
+                .searchable(text: $query, prompt: "Titolo di un film o di una serie")
                 .task(id: query) {
                     try? await Task.sleep(for: .milliseconds(400))
                     guard !Task.isCancelled else { return }
@@ -59,17 +63,21 @@ struct DiscoverView: View {
                     await model.countRequests()
                     // An older Sala-server has no list of the week: the page just invites to type.
                     if trending.isEmpty { trending = (try? await model.serverClient?.trending()) ?? [] }
+                    // Sala-server before 1.3 has no series: the row just stays away.
+                    if trendingSeries.isEmpty { trendingSeries = (try? await model.serverClient?.trendingSeries()) ?? [] }
                 }
                 .onChange(of: model.titleToAdd, initial: true) { _, title in
                     guard let title else { return }
                     query = title
                     model.titleToAdd = nil
                 }
-                .navigationDestination(for: CatalogMovie.self) { CatalogDetailView(movie: $0) }
+                .navigationDestination(for: CatalogMovie.self) { item in
+                    if item.isSeries { CatalogSeriesView(show: item) } else { CatalogDetailView(movie: item) }
+                }
             }
         }
         .background(Theme.background)
-        .navigationTitle("Aggiungi film nuovi")
+        .navigationTitle("Aggiungi film e serie")
     }
 
     private func grid(_ title: String, _ movies: [CatalogMovie]) -> some View {
@@ -77,7 +85,7 @@ struct DiscoverView: View {
             Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
             LazyVGrid(columns: PosterGrid.columns(width), spacing: PosterGrid.gap(width)) {
                 ForEach(movies) { movie in
-                    NavigationLink(value: movie) { CatalogCell(movie: movie, coming: model.requested.contains(movie.tmdbId)) }.buttonStyle(.plain)
+                    NavigationLink(value: movie) { CatalogCell(movie: movie, coming: movie.isSeries ? model.requestedSeries.contains(movie.tmdbId) : model.requested.contains(movie.tmdbId)) }.buttonStyle(.plain)
                 }
             }
         }
@@ -91,7 +99,7 @@ struct DiscoverView: View {
         searching = true
         defer { searching = false }
         do {
-            results = try await client.search(term)
+            results = try await client.searchAll(term)
             error = nil
         } catch is CancellationError {
         } catch {
@@ -200,7 +208,7 @@ struct CatalogDetailView: View {
     @ViewBuilder private var action: some View {
         if asked != nil || model.requested.contains(movie.tmdbId) {
             if asked != nil { Text("Chiesto a Sala-server.").foregroundStyle(.tint) }
-            Button { model.tab = .requests } label: { Label("Vedi in arrivo", systemImage: "arrow.down.circle") }.buttonStyle(.main)
+            Button { model.adding = false; model.tab = .requests } label: { Label("Vedi in arrivo", systemImage: "arrow.down.circle") }.buttonStyle(.main)
         } else if inLibrary {
             Label("Ce l'hai già", systemImage: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)
             Button("Cerca una copia migliore") { confirmReplace = true }.buttonStyle(.alt).disabled(working)

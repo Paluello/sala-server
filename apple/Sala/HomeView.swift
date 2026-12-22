@@ -60,7 +60,14 @@ struct HomeView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .task(id: model.libraryVersion) { await shelf.load(model) }
+        .task(id: model.libraryVersion) {
+            await shelf.load(model)
+            // Away from the server, Home keeps trying: it fills by itself when the network comes back.
+            while !Task.isCancelled, shelf.offline || shelf.error != nil {
+                try? await Task.sleep(for: .seconds(15))
+                await shelf.load(model)
+            }
+        }
     }
 }
 

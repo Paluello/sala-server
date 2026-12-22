@@ -15,6 +15,9 @@
 - Audio e sottotitoli hanno nomi semplici, come "Italiano 5.1".
 
 **Bug sistemati**
+- Con una rete che va e viene Sala riprova da sola, e la Home si riempie appena il server torna raggiungibile.
+- Se il server non risponde, il messaggio dice cosa controllare (per esempio Tailscale fuori casa).
+- Se il film resta fermo ad aspettare la rete, Sala propone una qualità più leggera.
 - "Mancano 1 h" ora è "Manca 1 h".
 - Nel player su iPhone i pulsanti in basso non ci stavano tutti.
 - Le locandine nella pagina Aggiungi potevano restare vuote se la rete rallentava: ora Sala riprova.

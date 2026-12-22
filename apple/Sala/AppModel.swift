@@ -84,11 +84,11 @@ final class AppModel {
     func login(address: String, username: String, password: String) async throws {
         let client: JellyfinClient
         do {
-            (client, _) = try await JellyfinClient.connect(input: address, identity: identity, transport: URLSessionTransport())
+            (client, _) = try await JellyfinClient.connect(input: address, identity: identity, transport: RetryingTransport(URLSessionTransport()))
         } catch SalaError.serverUnreachable {
             // The first request on a LAN address makes iOS ask for "Rete locale" and fails meanwhile: try again once.
             try await Task.sleep(for: .seconds(2))
-            (client, _) = try await JellyfinClient.connect(input: address, identity: identity, transport: URLSessionTransport())
+            (client, _) = try await JellyfinClient.connect(input: address, identity: identity, transport: RetryingTransport(URLSessionTransport()))
         }
         let session = try await client.authenticate(username: username, password: password)
         try? store.save(session)
@@ -112,7 +112,7 @@ final class AppModel {
 
     func connectServer(address: String) async throws {
         guard let session else { return }
-        let server = try await SalaServerClient.connect(input: address, jellyfinToken: session.accessToken, transport: URLSessionTransport())
+        let server = try await SalaServerClient.connect(input: address, jellyfinToken: session.accessToken, transport: RetryingTransport(URLSessionTransport()))
         try? serverStore.save(server)
         useServer(server)
     }
@@ -125,12 +125,12 @@ final class AppModel {
 
     private func useServer(_ server: SalaServerSession) {
         salaServer = server
-        serverClient = SalaServerClient(session: server, transport: URLSessionTransport())
+        serverClient = SalaServerClient(session: server, transport: RetryingTransport(URLSessionTransport()))
     }
 
     private func use(_ session: JellyfinSession) {
         self.session = session
-        self.client = JellyfinClient(session: session, identity: identity, transport: URLSessionTransport())
+        self.client = JellyfinClient(session: session, identity: identity, transport: RetryingTransport(URLSessionTransport()))
     }
 
     var isDemo: Bool { Demo.isOn }
@@ -207,6 +207,9 @@ final class AppModel {
 
     func message(for error: Error) -> String {
         if case .serverUnreachable? = error as? SalaError {
+            if session?.baseURL.isTailscale == true {
+                return "Non riesco a raggiungere il server. Controlla che Tailscale sia attivo su questo dispositivo e sul NAS."
+            }
             return "Non riesco a raggiungere il server. Controlla di essere sul Wi-Fi di casa e che Sala sia attiva in Impostazioni › Privacy e sicurezza › Rete locale."
         }
         return (error as? SalaError)?.message ?? error.localizedDescription

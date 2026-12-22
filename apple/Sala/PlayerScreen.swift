@@ -44,6 +44,8 @@ final class VLCController {
     let request: PlaybackRequest
     var isPlaying = false
     var isBuffering = true
+    /// It has been waiting for about ten seconds: the connection does not keep up with this quality.
+    var isSlow = false
     var time: Double = 0
     var length: Double = 0
     var audioTracks: [Track] = []
@@ -69,6 +71,7 @@ final class VLCController {
     @ObservationIgnored private var lastReport = Date.distantPast
     @ObservationIgnored private var lastTimeMs: Int32 = -1
     @ObservationIgnored private var stalledTicks = 0
+    @ObservationIgnored private var waitingTicks = 0
     @ObservationIgnored private let reporter: PlaybackReporter
     @ObservationIgnored private var viewSize: CGSize = .zero
     @ObservationIgnored private var subtitleNames: [String] = []
@@ -111,6 +114,8 @@ final class VLCController {
         lastTimeMs = -1
         stalledTicks = 0
         isBuffering = true
+        waitingTicks = 0
+        isSlow = false
         failed = false
     }
 
@@ -193,6 +198,15 @@ final class VLCController {
         if quality.isConverted { reporter.stopConversion() }
         quality = value
         reopen()
+    }
+
+    /// What to try when the connection is too slow for this one.
+    var lighterQuality: StreamQuality? {
+        switch quality {
+        case .original, .high: .medium
+        case .medium: .low
+        case .low: nil
+        }
     }
 
     /// The audio choices: VLC's tracks for the original file; Jellyfin's for a converted stream,
@@ -284,6 +298,8 @@ final class VLCController {
             stalledTicks += 1
         }
         isBuffering = (lastTimeMs <= 0 && !failed) || stalledTicks >= 2
+        waitingTicks = isBuffering ? waitingTicks + 1 : 0
+        if isSlow != (waitingTicks >= 20) { isSlow = waitingTicks >= 20 }
         if !started, !isBuffering {
             started = true
             UIView.animate(withDuration: 0.4) { self.surface.alpha = 1 }
@@ -410,6 +426,16 @@ struct PlayerScreen: View {
                 }
             }
             if showControls, !closing { controls.transition(.opacity) }
+            if controller.isSlow, !controller.failed, !request.isLocal, panel == nil, let lighter = controller.lighterQuality {
+                VStack(spacing: 12) {
+                    Text("La connessione è lenta per questa qualità.")
+                    Button("Passa a \(lighter.label)") { controller.setQuality(lighter) }.buttonStyle(.main)
+                }
+                .padding(20)
+                .background(.regularMaterial, in: .rect(cornerRadius: 26))
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, height == .compact ? 110 : 170)
+            }
             if let panel {
                 panelView(panel)
                     .transition(.move(edge: .trailing).combined(with: .opacity))

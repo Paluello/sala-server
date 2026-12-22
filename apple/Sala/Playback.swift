@@ -13,6 +13,10 @@ struct PlaybackRequest: Identifiable {
     var folder: URL? = nil
     var fileName = ""
     var isLocal: Bool { folder != nil }
+    /// The film comes through the bridge: its quality was chosen for the connection of the moment.
+    var isAway = false
+    /// Said by the player for a moment when the film starts.
+    var notice: String? = nil
 
     func url(quality: StreamQuality, audioStreamIndex: Int?, playSessionId: String) -> URL {
         if let folder { return folder.appending(path: fileName) }

@@ -10,6 +10,11 @@ packages:
   VLCKitSPM:
     url: https://github.com/tylerjonesio/vlckit-spm
     from: "3.6.0"
+  # From outside home: a direct, encrypted connection to Sala-server (n0's iroh, MIT/Apache-2.0).
+  # The same version as the server: 2.x is not known to talk to 1.x.
+  IrohLib:
+    url: https://github.com/n0-computer/iroh-ffi
+    exactVersion: 1.2.0
 targets:
   Sala:
     type: application
@@ -37,6 +42,11 @@ targets:
         UIAppFonts:
           - BigShouldersDisplay-ExtraBold.ttf
         NSLocalNetworkUsageDescription: Sala si collega al tuo server Jellyfin nella rete di casa.
+        NSCameraUsageDescription: Sala usa la fotocamera per leggere il codice QR del tuo Sala-server.
+        # sala://pair?t=…: the QR of Sala-server's /pair page, read by the Camera.
+        CFBundleURLTypes:
+          - CFBundleURLName: me.paluello.sala.pair
+            CFBundleURLSchemes: [sala]
         UIBackgroundModes:
           - audio
         NSAppTransportSecurity:
@@ -46,11 +56,13 @@ targets:
         product: SalaKit
       - package: VLCKitSPM
         product: VLCKitSPM
+      - package: IrohLib
+        product: IrohLib
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.paluello.sala
-        MARKETING_VERSION: "0.7.0"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "0.8.0"
+        CURRENT_PROJECT_VERSION: "11"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

@@ -70,7 +70,7 @@ public enum ConnectLog {
 public actor JellyfinClient {
     public static let minimumVersion = [10, 10, 0]
 
-    public let baseURL: URL
+    public nonisolated let baseURL: URL
     public let identity: ClientIdentity
     let transport: HTTPTransport
     let token: String?

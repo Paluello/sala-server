@@ -1,6 +1,8 @@
 # Il ponte iroh e l'app Sala (0.8)
 
-Il server fa la sua parte dalla 1.4.0 (`src/sala_server/bridge.py`). Qui c'è quello che serve all'app.
+Il server fa la sua parte dalla 1.4.0 (`src/sala_server/bridge.py`), l'app dalla 0.8.0: `BridgeTunnel.swift` (trasporto),
+`HomeLink.swift` (scelta della strada), `ConnectionViews.swift` (Impostazioni e QR) e `Bridge.swift` in SalaKit (regole
+provate su Linux). `apple/ProvaPonte` prova il trasporto dell'app contro il ponte vero, su un Mac di GitHub.
 
 ## Protocollo `sala/bridge/1`
 
@@ -40,7 +42,8 @@ fidarsi del tipo di collegamento e deve misurare la velocità.
    20 Mbps su una linea da 50). Se la velocità è almeno 1,5 volte quella media del file (dimensione diviso durata)
    parte l'originale; altrimenti la qualità più alta tra 20, 8 e 3 Mbps che ci sta con lo stesso margine. Sotto i 4,5
    Mbps si parte a 3 con un avviso e si propone di scaricare il film.
-4. **Attraverso un relay** mai l'originale da soli: al massimo 8 Mbps, e il player lo dice. Chi vuole può forzarlo.
+4. **Attraverso un relay** da sola non supera gli 8 Mbps (l'originale solo se il file sta sotto), e il player lo dice.
+   Chi vuole può forzarlo dal player.
 5. **Primo avvio:** "Ho Jellyfin" (indirizzo) o "Ho Sala-server" (QR), con il login di Jellyfin attraverso il ponte.
 6. **Scaricare da fuori:** attraverso il ponte solo con l'app aperta, come in Jade: una sessione in background di iOS
    non può usare una porta locale dell'app.

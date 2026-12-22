@@ -91,6 +91,9 @@ final class VLCController {
     @ObservationIgnored private var opening = 0
     /// Subtitles still on their way from Jellyfin.
     private(set) var subtitlesComing = 0
+    /// While it waits: how much has come in since the wait began, and how fast.
+    private(set) var loading = LoadProgress()
+    @ObservationIgnored private var readBytes = 0
 
     init(request: PlaybackRequest, reporter: PlaybackReporter) {
         self.request = request
@@ -138,6 +141,14 @@ final class VLCController {
         waitingTicks = 0
         isSlow = false
         failed = false
+        readBytes = 0
+        loading = LoadProgress(target: startBytes)
+    }
+
+    /// About what VLC holds before it shows the picture: three seconds of the stream (its network cache), and never less than 2 MB.
+    private var startBytes: Double {
+        let bitsPerSecond = Double(quality.bitsPerSecond(original: request.source.bitrate) ?? 8_000_000)
+        return max(2_000_000, bitsPerSecond / 8 * 3)
     }
 
     /// VLC reads the subtitle files one by one before it shows the film, and Jellyfin may need long to extract them:
@@ -381,7 +392,15 @@ final class VLCController {
         }
         // A jump shows the spinner at once: the picture stands still until the new point is here.
         let jumping = seeks.destination != nil && state != .paused
+        let wasBuffering = isBuffering
         isBuffering = ((lastTimeMs <= 0 || jumping) && !failed) || stalledTicks >= 2
+        // Bytes read from the network so far: their growth while it waits is what the spinner tells.
+        let read = Int(player.media?.statistics.readBytes ?? 0)
+        if isBuffering {
+            if !wasBuffering { loading = LoadProgress(target: startBytes) }
+            loading.add(bytes: Double(max(0, read - readBytes)), seconds: 0.5)
+        }
+        readBytes = read
         waitingTicks = isBuffering ? waitingTicks + 1 : 0
         if isSlow != (waitingTicks >= 20) { isSlow = waitingTicks >= 20 }
         if !started, !isBuffering {
@@ -460,10 +479,14 @@ struct PlayerScreen: View {
     @State private var hall: Hall?
     @State private var around = false
     @State private var picture: UIImage?
+    @State private var showsNotice = true
     @State private var closing = false
     /// Series: the episodes of this season, and the one that plays after this.
     @State private var seasonEpisodes: [Movie] = []
     @State private var nextEpisode: Movie?
+    @State private var previousEpisode: Movie?
+    /// The episode being opened in place of this one.
+    @State private var switching: Movie?
     /// "Episodio successivo" was put away for this episode: the player closes at the end as for a film.
     @State private var nextDismissed = false
 
@@ -501,8 +524,8 @@ struct PlayerScreen: View {
                     if value.magnification < 0.9 { controller.setFill(false) }
                 })
 
-            if controller.isBuffering && !controller.failed {
-                ProgressView().controlSize(.large).tint(.white).allowsHitTesting(false)
+            if (controller.isBuffering && !controller.failed) || switching != nil {
+                loadingView.allowsHitTesting(false)
             }
             if controller.failed {
                 ContentUnavailableView {
@@ -525,6 +548,24 @@ struct PlayerScreen: View {
                 .background(.regularMaterial, in: .rect(cornerRadius: 26))
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .padding(.bottom, height == .compact ? 110 : 170)
+            }
+            if let notice = request.notice, showsNotice, !closing {
+                Text(notice)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .background(.regularMaterial, in: .rect(cornerRadius: 22))
+                    .frame(maxWidth: 460)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, height == .compact ? 64 : 96)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                    .task {
+                        AccessibilityNotification.Announcement(notice).post()
+                        guard !Demo.isOn else { return }
+                        try? await Task.sleep(for: .seconds(8))
+                        withAnimation { showsNotice = false }
+                    }
             }
             // iPhone on its side has no room beside the controls: there the card waits for them to hide.
             if let nextEpisode, inCredits, !nextDismissed, !closing, panel == nil, !(showControls && height == .compact) {
@@ -572,10 +613,36 @@ struct PlayerScreen: View {
                 .sorted { ($0.parentIndexNumber ?? 0, $0.indexNumber ?? 0) < ($1.parentIndexNumber ?? 0, $1.indexNumber ?? 0) }
             seasonEpisodes = kept.filter { $0.parentIndexNumber == episode.parentIndexNumber }
             nextEpisode = JellyfinClient.next(after: episode, in: kept)
+            previousEpisode = JellyfinClient.previous(before: episode, in: kept)
             return
         }
         seasonEpisodes = all.filter { $0.parentIndexNumber == episode.parentIndexNumber }
         nextEpisode = JellyfinClient.next(after: episode, in: all)
+        previousEpisode = JellyfinClient.previous(before: episode, in: all)
+    }
+
+    /// The spinner, and below it what has arrived and about how long is left.
+    private var loadingView: some View {
+        VStack(spacing: 14) {
+            ProgressView().controlSize(.large).tint(.white)
+            if let switching {
+                Text([switching.episodeCode, switching.name].compactMap { $0 }.joined(separator: " · "))
+                    .font(.headline)
+            } else if !request.isLocal, let line = controller.loading.line {
+                VStack(spacing: 4) {
+                    Text(line).font(.subheadline.weight(.medium)).monospacedDigit()
+                    if let detail = controller.loading.detail {
+                        Text(detail).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
+                .contentTransition(.numericText())
+                .animation(.default, value: line)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 24)
+        .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .combine)
     }
 
     /// The credits are rolling: the last 40 seconds, or the last 3% of a long episode.
@@ -625,10 +692,12 @@ struct PlayerScreen: View {
     }
 
     /// Goes straight to another episode, without walking back to the hall in between.
+    /// The player stays on screen: a new PlayerScreen takes this one's place (see MainView, `.id`), with fresh state.
     private func play(_ episode: Movie) {
         guard !closing else { return }
         hideTask?.cancel()
         closing = true
+        withAnimation(.easeOut(duration: 0.2)) { panel = nil; switching = episode }
         controller.surface.alpha = 0
         controller.close()
         Task {
@@ -676,6 +745,16 @@ struct PlayerScreen: View {
 
     // MARK: - Controls
 
+    private func episodeButton(_ episode: Movie?, _ symbol: String, _ label: String) -> some View {
+        Button { if let episode { play(episode) } } label: {
+            Image(systemName: symbol).font(.system(size: 26)).frame(width: 52, height: 64).contentShape(.rect)
+        }
+        .disabled(episode == nil)
+        .opacity(episode == nil ? 0.35 : 1)
+        .accessibilityLabel(label)
+        .accessibilityValue(episode.map { [$0.episodeCode, $0.name].compactMap { $0 }.joined(separator: ", ") } ?? "")
+    }
+
     private var controls: some View {
         ZStack {
             LinearGradient(colors: [.black.opacity(0.7), .clear, .clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
@@ -702,7 +781,10 @@ struct PlayerScreen: View {
                     }
                 }
                 Spacer()
-                HStack(spacing: 56) {
+                HStack(spacing: request.movie.isEpisode ? 36 : 56) {
+                    if request.movie.isEpisode {
+                        episodeButton(previousEpisode, "backward.end.fill", "Episodio precedente")
+                    }
                     Button { controller.skip(-10); scheduleHide() } label: {
                         Image(systemName: "gobackward.10").font(.system(size: 34)).frame(width: 64, height: 64).contentShape(.rect)
                     }
@@ -717,6 +799,9 @@ struct PlayerScreen: View {
                         Image(systemName: "goforward.30").font(.system(size: 34)).frame(width: 64, height: 64).contentShape(.rect)
                     }
                     .accessibilityLabel("Avanti di 30 secondi")
+                    if request.movie.isEpisode {
+                        episodeButton(nextEpisode, "forward.end.fill", "Episodio successivo")
+                    }
                 }
                 Spacer()
                 VStack(spacing: 6) {
@@ -883,9 +968,11 @@ struct PlayerScreen: View {
         ForEach(StreamQuality.allCases, id: \.self) { quality in
             row(quality.label, detail: quality.detail, selected: quality == controller.quality) {
                 controller.setQuality(quality)
-                model.quality = quality
+                // Away from home it is a choice for this film: at home the usual one comes back.
+                if !request.isAway { model.quality = quality }
             }
         }
+        if request.isAway { note("Sei fuori casa: questa scelta vale solo per questo film.") }
         note("Originale è la migliore, ma serve una connessione veloce. Le altre fanno convertire il film a Jellyfin mentre lo guardi: utili fuori casa o se si blocca.")
     }
 

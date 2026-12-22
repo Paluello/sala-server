@@ -116,6 +116,12 @@ extension JellyfinClient {
         return ordered[index + 1]
     }
 
+    public static func previous(before episode: Movie, in all: [Movie]) -> Movie? {
+        let ordered = all.filter { ($0.parentIndexNumber ?? 0) > 0 }
+        guard let index = ordered.firstIndex(where: { $0.id == episode.id }), index > 0 else { return nil }
+        return ordered[index - 1]
+    }
+
     /// The episode the series' page offers first: one left halfway (the latest), else the first not seen after the
     /// last one seen, else the first. Specials only when there is nothing else.
     public static func upNext(in all: [Movie]) -> Movie? {

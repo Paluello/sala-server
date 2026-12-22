@@ -92,7 +92,10 @@ struct MainView: View {
         // An open sidebar would cover a side of the hall.
         .defaultAdaptableTabBarPlacement(.tabBar)
         .fullScreenCover(item: $model.playing) { request in
-            if let client = model.client { PlayerScreen(request: request, client: client) }
+            if let client = model.client {
+                // A new request (the next episode) is a new screen: nothing of the closed player may stay behind.
+                PlayerScreen(request: request, client: client).id(request.id)
+            }
         }
         .task { await model.countRequests() }
         .task { await Downloads.shared.sync(model) }

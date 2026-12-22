@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import json
+import time
 
 import iroh
 import pytest
@@ -93,6 +95,23 @@ async def test_a_film_goes_through_and_stops_when_the_player_jumps(bridge, conne
     await stream.recv().stop(0)
     await asyncio.wait_for(film.left.wait(), 5)
     assert film.serving == 0
+
+
+async def test_bytes_reach_iroh_without_a_loop(bridge):
+    """Its bindings copied them one by one in Python: 64 KB took milliseconds, and films from outside were slow."""
+    from iroh import iroh_ffi
+
+    data = bytes(range(256)) * 4096
+    start = time.perf_counter()
+    for _ in range(20):
+        with iroh_ffi._UniffiRustBuffer.alloc_with_builder() as builder:
+            builder.write(b"ab")
+            builder.write(b"")
+            builder.write(data)
+            buffer = builder.finalize()
+        assert ctypes.string_at(buffer.data, buffer.len) == b"ab" + data
+        buffer.free()
+    assert time.perf_counter() - start < 1
 
 
 async def test_speed_sends_what_was_asked_up_to_a_limit(bridge, connection):

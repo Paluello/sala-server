@@ -57,6 +57,8 @@ final class SeriesTests: XCTestCase {
         let last = try await client.episodeAfter(season[3], userId: "u1")
         XCTAssertNil(last)
         XCTAssertNil(JellyfinClient.next(after: season[0], in: season), "specials do not chain")
+        XCTAssertEqual(JellyfinClient.previous(before: season[3], in: season)?.id, "e2", "back across the season")
+        XCTAssertNil(JellyfinClient.previous(before: season[1], in: season), "nothing before the first, specials skipped")
 
         _ = try await client.nextUp(userId: "u1", seriesId: "s1")
         let up = try XCTUnwrap(transport.requests.last)

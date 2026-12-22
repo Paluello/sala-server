@@ -557,6 +557,8 @@ struct PlayerScreen: View {
             if let nextEpisode, !nextDismissed { play(nextEpisode) } else { close() }
         }
         .task { await loadEpisodes() }
+        // Screenshots: the iPhone turns after the player opens, so the controls step aside once it is on its side.
+        .onChange(of: height) { if Demo.arguments.contains("-SalaDemoNext"), height == .compact { showControls = false } }
     }
 
     // MARK: - Series

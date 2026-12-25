@@ -224,10 +224,11 @@ public struct AwayQuality: Sendable, Equatable {
     ///   - film: the file's average bits per second.
     ///   - relay: the film goes through one of iroh's public relays, which are shared: never more than 8 Mbps.
     ///   - preferred: the quality chosen in Impostazioni, which is never exceeded.
-    public static func choose(speed: Double?, film: Double?, relay: Bool, preferred: StreamQuality) -> AwayQuality {
+    ///   - offered: the qualities that make sense for this film.
+    public static func choose(speed: Double?, film: Double?, relay: Bool, preferred: StreamQuality,
+                              offered: [StreamQuality] = StreamQuality.allCases) -> AwayQuality {
         let limit = relay ? Double(StreamQuality.medium.videoBitrate + StreamQuality.audioBitrate) : .infinity
-        let order = StreamQuality.allCases
-        let allowed = order.drop { $0 != preferred }
+        let allowed = offered.drop { $0 != preferred }
         guard let speed else { return AwayQuality(quality: allowed.first { $0 == .medium } ?? preferred, isTight: false) }
         for quality in allowed {
             let needed: Double
@@ -239,7 +240,7 @@ public struct AwayQuality: Sendable, Equatable {
             }
             if needed <= limit, speed >= needed * margin { return AwayQuality(quality: quality, isTight: false) }
         }
-        return AwayQuality(quality: .low, isTight: true)
+        return AwayQuality(quality: allowed.last ?? preferred, isTight: true)
     }
 }
 

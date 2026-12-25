@@ -328,7 +328,7 @@ struct DownloadButton: View {
         }
         .buttonStyle(.alt)
         .confirmationDialog("Scarica \(movie.title)", isPresented: $choosing, titleVisibility: .visible) {
-            ForEach(StreamQuality.allCases, id: \.self) { quality in
+            ForEach(movie.mediaSources?.first?.offeredQualities(seconds: movie.durationSeconds) ?? StreamQuality.allCases, id: \.self) { quality in
                 Button(label(quality)) { Task { await downloads.start(movie, quality: quality, model: model) } }
             }
         } message: {

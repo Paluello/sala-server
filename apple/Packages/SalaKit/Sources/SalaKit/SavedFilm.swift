@@ -50,8 +50,8 @@ extension MediaSource {
     /// About how much room the film takes at a quality: exact for the original, an estimate for a conversion.
     public func expectedBytes(quality: StreamQuality, seconds: Double) -> Int64? {
         if !quality.isConverted { return size }
-        let video = min(quality.videoBitrate, bitrate ?? .max)
-        return Int64(Double(video + StreamQuality.audioBitrate) / 8 * seconds)
+        let video = min(Double(quality.videoBitrate), averageBitrate(seconds: seconds) ?? .infinity)
+        return Int64((video + Double(StreamQuality.audioBitrate)) / 8 * seconds)
     }
 
     /// What is left of the tracks once Jellyfin has converted the film into one plain file.

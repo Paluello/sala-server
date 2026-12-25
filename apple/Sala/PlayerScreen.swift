@@ -49,7 +49,7 @@ final class VLCController {
     let request: PlaybackRequest
     var isPlaying = false
     var isBuffering = true
-    /// It has been waiting for about ten seconds: the connection does not keep up with this quality.
+    /// It has been waiting for about ten seconds because the film comes in too slowly, see `LoadProgress.isTooSlow`.
     var isSlow = false
     var time: Double = 0
     var length: Double = 0
@@ -76,7 +76,6 @@ final class VLCController {
     @ObservationIgnored private var lastReport = Date.distantPast
     @ObservationIgnored private var lastTimeMs: Int32 = -1
     @ObservationIgnored private var stalledTicks = 0
-    @ObservationIgnored private var waitingTicks = 0
     @ObservationIgnored private let reporter: PlaybackReporter
     @ObservationIgnored private var viewSize: CGSize = .zero
     @ObservationIgnored private var subtitleNames: [String] = []
@@ -142,7 +141,6 @@ final class VLCController {
         lastTimeMs = -1
         stalledTicks = 0
         isBuffering = true
-        waitingTicks = 0
         isSlow = false
         failed = false
         readBytes = 0
@@ -277,7 +275,7 @@ final class VLCController {
     private func moveSeeks() {
         guard !closed else { return }
         let clock = Double(player.time.intValue) / 1000
-        if let target = seeks.next(clock: clock, paused: player.state == .paused, now: CACurrentMediaTime()) {
+        if let target = seeks.next(clock: clock, paused: isHeld, now: CACurrentMediaTime()) {
             player.time = VLCTime(int: Int32(target * 1000))
         }
         if seeks.destination == nil {
@@ -298,12 +296,12 @@ final class VLCController {
 
     /// What to try when the connection is too slow for this one.
     var lighterQuality: StreamQuality? {
-        switch quality {
-        case .original, .high: .medium
-        case .medium: .low
-        case .low: nil
-        }
+        request.source.lighterQuality(than: quality, seconds: request.movie.durationSeconds)
     }
+
+    /// The film has started and stands still because someone paused it. `player.state` does not tell: after a jump
+    /// in pause VLCKit says "buffering" and never goes back to "paused", so Sala waited for a film nobody was playing.
+    private var isHeld: Bool { lastTimeMs > 0 && !player.isPlaying }
 
     /// The audio choices: VLC's tracks for the original file; Jellyfin's for a converted stream,
     /// which carries one track, so a change asks Jellyfin for a new stream.
@@ -391,11 +389,13 @@ final class VLCController {
             lastTimeMs = current
             stalledTicks = 0
             if current > 0, seeks.destination == nil { time = Double(current) / 1000 }
-        } else if player.isPlaying || state == .opening || state == .buffering {
+        } else if player.isPlaying {
             stalledTicks += 1
+        } else {
+            stalledTicks = 0
         }
         // A jump shows the spinner at once: the picture stands still until the new point is here.
-        let jumping = seeks.destination != nil && state != .paused
+        let jumping = seeks.destination != nil && !isHeld
         let wasBuffering = isBuffering
         isBuffering = ((lastTimeMs <= 0 || jumping) && !failed) || stalledTicks >= 2
         // Bytes read from the network so far: their growth while it waits is what the spinner tells.
@@ -405,8 +405,8 @@ final class VLCController {
             loading.add(bytes: Double(max(0, read - readBytes)), seconds: 0.5)
         }
         readBytes = read
-        waitingTicks = isBuffering ? waitingTicks + 1 : 0
-        if isSlow != (waitingTicks >= 20) { isSlow = waitingTicks >= 20 }
+        let slow = isBuffering && loading.isTooSlow
+        if isSlow != slow { isSlow = slow }
         if !started, !isBuffering {
             started = true
             UIView.animate(withDuration: 0.4) { self.surface.alpha = 1 }
@@ -557,7 +557,7 @@ struct PlayerScreen: View {
             if showControls, !closing { controls.transition(.opacity) }
             if controller.isSlow, !controller.failed, !request.isLocal, panel == nil, let lighter = controller.lighterQuality {
                 VStack(spacing: 12) {
-                    Text("La connessione è lenta per questa qualità.")
+                    Text("Il film arriva troppo piano per questa qualità.")
                     Button("Passa a \(lighter.label)") { controller.setQuality(lighter) }.buttonStyle(.main)
                 }
                 .padding(20)
@@ -990,7 +990,8 @@ struct PlayerScreen: View {
     }
 
     @ViewBuilder private var qualityPanel: some View {
-        ForEach(StreamQuality.allCases, id: \.self) { quality in
+        let offered = request.source.offeredQualities(seconds: request.movie.durationSeconds)
+        ForEach(StreamQuality.allCases.filter { offered.contains($0) || $0 == controller.quality }, id: \.self) { quality in
             row(quality.label, detail: quality.detail, selected: quality == controller.quality) {
                 controller.setQuality(quality)
                 // Away from home it is a choice for this film: at home the usual one comes back.
@@ -998,6 +999,7 @@ struct PlayerScreen: View {
             }
         }
         if request.isAway { note("Sei fuori casa: questa scelta vale solo per questo film.") }
+        if offered.count < StreamQuality.allCases.count { note("Questo film è già leggero: vedi solo le qualità che pesano meno dell'originale.") }
         note("Originale è la migliore, ma serve una connessione veloce. Le altre fanno convertire il film a Jellyfin mentre lo guardi: utili fuori casa o se si blocca.")
     }
 

@@ -39,6 +39,30 @@ public enum StreamQuality: String, Sendable, CaseIterable, Codable {
     var maxWidth: Int { self == .low ? 1280 : 1920 }
 }
 
+extension MediaSource {
+    /// The qualities worth offering for this film: the original, and only the conversions that weigh clearly less.
+    /// An 8 Mbps file "in Alta" would be heavier than itself, look no better and keep the NAS busy.
+    public func offeredQualities(seconds: Double) -> [StreamQuality] {
+        let film = averageBitrate(seconds: seconds) ?? .infinity
+        return StreamQuality.allCases.filter {
+            !$0.isConverted || Double($0.videoBitrate + StreamQuality.audioBitrate) < film * 0.9
+        }
+    }
+
+    /// The quality asked, or the original when converting this film would only make it heavier.
+    public func sensibleQuality(_ asked: StreamQuality, seconds: Double) -> StreamQuality {
+        offeredQualities(seconds: seconds).contains(asked) ? asked : .original
+    }
+
+    /// The next one down that is really lighter, nil when there is none.
+    public func lighterQuality(than quality: StreamQuality, seconds: Double) -> StreamQuality? {
+        let lower = StreamQuality.allCases.drop { $0 != quality }.dropFirst()
+        let offered = offeredQualities(seconds: seconds)
+        // From the original straight to a conversion that makes a difference: Alta is still 20 Mbps.
+        return lower.first { $0 != .high && offered.contains($0) }
+    }
+}
+
 extension JellyfinURLs {
     /// A stream Jellyfin converts on the fly (HLS), at the quality asked, with one audio track.
     ///

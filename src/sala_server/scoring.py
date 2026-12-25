@@ -187,9 +187,16 @@ def score_copy(
 
 
 def rank_copies(
-    copies: list[Copy], prefs: Preferences, original_language: str | None, year: int | None = None
+    copies: list[Copy],
+    prefs: Preferences,
+    original_language: str | None,
+    year: int | None = None,
+    language: str | None = None,
+    for_audio: bool = False,
 ) -> list[ScoredCopy]:
-    """Best first; copies that can be chosen automatically before the others. Doubles (same infohash) once."""
+    """Best first; copies that can be chosen automatically before the others. Doubles (same infohash) once.
+    With `language`, only the copies that have that audio; `for_audio` when nothing else of them is needed."""
+    prefs = prefs.for_language(language)
     seen: set[str] = set()
     scored: list[ScoredCopy] = []
     for copy in sorted(copies, key=lambda c: c.seeders, reverse=True):
@@ -197,6 +204,16 @@ def rank_copies(
         if key in seen:
             continue
         seen.add(key)
-        scored.append(score_copy(copy, prefs, original_language, year))
-    scored.sort(key=lambda s: (s.auto_ok, s.score, s.copy.seeders), reverse=True)
+        result = score_copy(copy, prefs, original_language, year)
+        if language and language not in (result.info.audio_languages or [original_language]):
+            continue
+        scored.append(result)
+
+    def order(s: ScoredCopy) -> tuple:
+        score = s.score
+        if for_audio:  # its picture is thrown away: the lighter, the better
+            score -= WEIGHT_RESOLUTION.get(s.info.resolution, 0) + 2 * s.copy.size_bytes / GB
+        return s.auto_ok, score, s.copy.seeders
+
+    scored.sort(key=order, reverse=True)
     return scored

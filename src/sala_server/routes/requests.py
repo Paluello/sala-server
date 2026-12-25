@@ -28,6 +28,9 @@ class NewRequest(BaseModel):
     kind: Literal["movie", "tv"] = "movie"
     # True asks again for a film Jellyfin already has (a better copy): the old one goes to the trash.
     replace: bool = False
+    # Films: only copies with this audio ("it"). For a film Jellyfin already has, that audio is added
+    # to the file that is there, whatever `replace` says.
+    language: str | None = Field(default=None, pattern="^[a-z]{2}$")
     # Series: the season (none = every season that has missing episodes), and optionally only these episodes.
     season: int | None = Field(default=None, ge=0, le=200)
     episodes: list[int] | None = Field(default=None, max_length=500)
@@ -73,7 +76,7 @@ async def create_request(
         return {"created": False, "request": request_json(existing)}
     movie, _prefs = await _movie(services, session, body.tmdb_id)
     found = await find_in_library(services, movie)
-    if found and not body.replace:
+    if found and not (body.replace or body.language):
         raise api_error(409, "already_in_library", "Questo film è già in Jellyfin")
     request = Request(
         user_id=user.id,
@@ -86,6 +89,7 @@ async def create_request(
         poster_url=movie.get("posterUrl"),
         backdrop_url=movie.get("backdropUrl"),
         replaces_path=found.path if found else None,
+        language=body.language,
         state=RequestState.QUEUED,
     )
     session.add(request)

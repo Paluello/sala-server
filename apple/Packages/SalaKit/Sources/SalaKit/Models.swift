@@ -148,6 +148,8 @@ public struct Movie: Codable, Sendable, Equatable, Identifiable, Hashable {
     /// Series: "Continuing" or "Ended".
     public let status: String?
     public let childCount: Int?
+    /// The film's numbers in the catalogs: ["Tmdb": "9479", "Imdb": "tt0107688"].
+    public let providerIds: [String: String]?
 
     public init(id: String, name: String?, originalTitle: String? = nil, productionYear: Int? = nil, runTimeTicks: Int64? = nil,
                 overview: String? = nil, genres: [String]? = nil, officialRating: String? = nil, communityRating: Double? = nil,
@@ -155,7 +157,8 @@ public struct Movie: Codable, Sendable, Equatable, Identifiable, Hashable {
                 mediaSources: [MediaSource]? = nil, type: String? = nil, seriesId: String? = nil, seriesName: String? = nil,
                 seasonId: String? = nil, parentIndexNumber: Int? = nil, indexNumber: Int? = nil, indexNumberEnd: Int? = nil,
                 seriesPrimaryImageTag: String? = nil, parentBackdropItemId: String? = nil, parentBackdropImageTags: [String]? = nil,
-                premiereDate: String? = nil, status: String? = nil, childCount: Int? = nil) {
+                premiereDate: String? = nil, status: String? = nil, childCount: Int? = nil,
+                providerIds: [String: String]? = nil) {
         self.id = id; self.name = name; self.originalTitle = originalTitle; self.productionYear = productionYear
         self.runTimeTicks = runTimeTicks; self.overview = overview; self.genres = genres; self.officialRating = officialRating
         self.communityRating = communityRating; self.imageTags = imageTags; self.backdropImageTags = backdropImageTags
@@ -164,6 +167,7 @@ public struct Movie: Codable, Sendable, Equatable, Identifiable, Hashable {
         self.indexNumber = indexNumber; self.indexNumberEnd = indexNumberEnd; self.seriesPrimaryImageTag = seriesPrimaryImageTag
         self.parentBackdropItemId = parentBackdropItemId; self.parentBackdropImageTags = parentBackdropImageTags
         self.premiereDate = premiereDate; self.status = status; self.childCount = childCount
+        self.providerIds = providerIds
     }
 
     enum CodingKeys: String, CodingKey {
@@ -175,6 +179,7 @@ public struct Movie: Codable, Sendable, Equatable, Identifiable, Hashable {
         case indexNumber = "IndexNumber", indexNumberEnd = "IndexNumberEnd", seriesPrimaryImageTag = "SeriesPrimaryImageTag"
         case parentBackdropItemId = "ParentBackdropItemId", parentBackdropImageTags = "ParentBackdropImageTags"
         case premiereDate = "PremiereDate", status = "Status", childCount = "ChildCount"
+        case providerIds = "ProviderIds"
     }
 
     public static func == (lhs: Movie, rhs: Movie) -> Bool { lhs.id == rhs.id && lhs.userData == rhs.userData }
@@ -188,6 +193,9 @@ public struct Movie: Codable, Sendable, Equatable, Identifiable, Hashable {
         guard durationSeconds > 0 else { return 0 }
         return min(1, resumeSeconds / durationSeconds)
     }
+
+    /// The number Sala-server knows the film by.
+    public var tmdbId: Int? { providerIds?.first { $0.key.lowercased() == "tmdb" }.flatMap { Int($0.value) } }
 
     public var isEpisode: Bool { type == "Episode" }
     public var isSeries: Bool { type == "Series" }
@@ -226,7 +234,7 @@ extension Movie {
               type: type, seriesId: seriesId, seriesName: seriesName, seasonId: seasonId, parentIndexNumber: parentIndexNumber,
               indexNumber: indexNumber, indexNumberEnd: indexNumberEnd, seriesPrimaryImageTag: seriesPrimaryImageTag,
               parentBackdropItemId: parentBackdropItemId, parentBackdropImageTags: parentBackdropImageTags,
-              premiereDate: premiereDate, status: status, childCount: childCount)
+              premiereDate: premiereDate, status: status, childCount: childCount, providerIds: providerIds)
     }
 }
 

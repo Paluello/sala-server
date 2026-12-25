@@ -40,6 +40,7 @@ def request_json(request: Request, with_copies: bool = False) -> dict[str, Any]:
         "sizeBytes": request.size_bytes,
         "replaces": request.replaces_path is not None,
         "sharing": request.seeding,
+        "language": request.language,
         "userId": request.user_id,
         "createdAt": request.created_at.isoformat() + "Z",
         "finishedAt": request.finished_at.isoformat() + "Z" if request.finished_at else None,

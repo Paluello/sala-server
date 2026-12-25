@@ -241,7 +241,7 @@ struct CopyRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text([copy.resolution, copy.codec, copy.hdr == true ? "HDR" : nil, copy.audioName.map { "Audio \($0)" }]
+                Text([copy.picture, copy.codec, copy.hdr == true ? "HDR" : nil, copy.audioName.map { "Audio \($0)" }]
                     .compactMap { $0 }.joined(separator: ", "))
                     .font(.headline)
                 Spacer()

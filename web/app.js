@@ -432,6 +432,9 @@ async function filmScreen(tmdbId) {
   if (request) actions = "";
   else if (have)
     actions = `<div class="have">${ICONS.check}<span>Ce l'hai già in Jellyfin${have.width ? `, in ${quality(have.width)}` : ""}</span></div>
+      <div class="field"><label for="ask-language">Aggiungi un'altra lingua</label><select id="ask-language"><option value="">Scegli la lingua</option>${LANGUAGES.map(([code, name]) => `<option value="${code}">${esc(name)}</option>`).join("")}</select></div>
+      <button type="button" id="ask-dub" disabled>Aggiungi l'audio</button>
+      <p class="note">Sala cerca una copia con quella lingua e ne aggiunge l'audio al film che hai.</p>
       <button type="button" id="ask" data-replace="1">Cerca una copia migliore</button>
       <p class="note">Se Sala ne trova una migliore, la vecchia va nel cestino di Sala per 30 giorni.</p>`;
   else
@@ -452,21 +455,25 @@ async function filmScreen(tmdbId) {
       <p class="plot">${esc(movie.overview || "TMDB non ha una trama per questo film.")}</p>
     </div>`;
   document.getElementById("back").addEventListener("click", () => (history.length > 1 ? history.back() : (location.hash = "#/")));
-  document.getElementById("ask")?.addEventListener("click", async (event) => {
-    const button = event.currentTarget;
+  const ask = async (button, body) => {
+    const label = button.textContent;
     button.disabled = true;
     button.textContent = "Lo chiedo a Sala…";
     try {
-      const data = await api("/requests", { method: "POST", body: { tmdbId: movie.tmdbId, replace: button.dataset.replace === "1" } });
+      const data = await api("/requests", { method: "POST", body: { tmdbId: movie.tmdbId, ...body } });
       upsertRequest(data.request);
       toast(data.created ? "Fatto: Sala comincia a cercarlo" : "L'avevi già chiesto");
       filmScreen(tmdbId);
     } catch (error) {
       document.getElementById("ask-error").textContent = error.message;
       button.disabled = false;
-      button.textContent = button.dataset.replace ? "Cerca una copia migliore" : "Scarica il film";
+      button.textContent = label;
     }
-  });
+  };
+  document.getElementById("ask")?.addEventListener("click", (event) => ask(event.currentTarget, { replace: event.currentTarget.dataset.replace === "1" }));
+  const language = document.getElementById("ask-language"), dub = document.getElementById("ask-dub");
+  language?.addEventListener("change", () => (dub.disabled = !language.value));
+  dub?.addEventListener("click", () => ask(dub, { language: language.value }));
 }
 
 // ---------- series page ----------

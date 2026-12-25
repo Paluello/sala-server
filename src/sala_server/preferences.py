@@ -89,6 +89,14 @@ class Preferences(BaseModel):
         other = next((code for code in self.audio_languages if code != original_language), None)
         return (other, original_language) if other else None
 
+    def for_language(self, code: str | None) -> Preferences:
+        """The preferences for a film asked for in one language: that one, with the original if it can be had."""
+        if not code:
+            return self
+        return self.model_copy(
+            update={"audio_languages": [code], "accept_original_language": True, "original_languages": []}
+        )
+
     def max_gb(self, resolution: int | None) -> float:
         if resolution is None or resolution >= 2160:
             return self.max_gb_2160

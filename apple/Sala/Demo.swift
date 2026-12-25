@@ -119,6 +119,7 @@ enum Demo {
             for (i, s) in f.subs.enumerated() {
                 streams.append(["Index": 10 + i, "Type": "Subtitle", "Codec": s.contains("PGS") ? "PGSSUB" : "subrip", "DisplayTitle": s, "Language": s.hasPrefix("Ita") ? "ita" : "eng"])
             }
+            item["ProviderIds"] = ["Tmdb": String(900 + (Int(f.id.dropFirst()) ?? 0))]
             item["MediaSources"] = [["Id": f.id + "-src", "Container": f.container, "MediaStreams": streams]]
         }
         return item
@@ -275,10 +276,10 @@ struct DemoTransport: HTTPTransport {
             } else if let id = Int(url.lastPathComponent), var r = Demo.requests.first(where: { $0["id"] as? Int == id }) {
                 let copies: [[String: Any]] = [
                     ["id": 11, "title": "Faro.Rosso.2022.1080p.BluRay.x264", "sizeBytes": 9_800_000_000, "seeders": 41, "score": 61,
-                     "autoOk": false, "resolution": "1080p", "codec": "x264", "audioName": "Inglese",
+                     "autoOk": false, "resolution": 1080, "codec": "x264", "audioName": "Inglese",
                      "reasons": ["1080p", "Blu-ray", "41 persone lo condividono"], "problems": ["Audio solo in inglese"]],
                     ["id": 12, "title": "Faro.Rosso.2022.2160p.WEB-DL.HEVC", "sizeBytes": 18_300_000_000, "seeders": 12, "score": 58,
-                     "autoOk": false, "resolution": "2160p", "codec": "HEVC", "hdr": true, "audioName": "Inglese",
+                     "autoOk": false, "resolution": 2160, "codec": "HEVC", "hdr": true, "audioName": "Inglese",
                      "reasons": ["4K HDR", "12 persone lo condividono"], "problems": ["Audio solo in inglese", "File grande"]],
                 ]
                 r["copies"] = copies

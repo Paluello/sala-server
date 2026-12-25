@@ -1,6 +1,8 @@
+import asyncio
 from pathlib import Path
 
 from sala_server.clients.jellyfin import LibraryMovie
+from sala_server.dub import DifferentCut, DubError
 from tests.conftest import copy
 
 GB = 1024**3
@@ -296,3 +298,120 @@ async def test_a_track_without_language_is_not_called_missing(ctx, monkeypatch):
     await ctx.tick(2)
     await finish_film(ctx)
     assert (await ctx.get(rid, headers))["message"] is None
+
+
+async def add_language(ctx, monkeypatch, *copies, outcome=("en", "it"), owned=("en",)):
+    """Italian asked for a film that Jellyfin has only in English. `outcome` is what adding the track gives."""
+    old = ctx.settings.movies_dir / "Vecchi" / "Matrix.mkv"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"old")
+    (old.parent / "Matrix.en.srt").write_text("hi")
+    ctx.jellyfin.library = [LibraryMovie("m1", "Matrix", 1999, "603", None, str(old))]
+    ctx.added = []
+
+    async def add_track(film, other, language, title, output):
+        ctx.added.append((film, other.name, language))
+        await asyncio.sleep(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        output.write_bytes(b"both")
+        return list(outcome)
+
+    monkeypatch.setattr("sala_server.worker.add_track", add_track)
+    monkeypatch.setattr("sala_server.worker.file_audio_languages", lambda path: list(owned))
+    headers = await ctx.login()
+    # Italian is not even among the preferences: the request says it.
+    await ctx.setup(headers, audioLanguages=["en"], askWithoutBoth=True)
+    ctx.torznab.copies = list(copies)
+    assert (await ctx.client.post("/api/v1/requests", json={"tmdbId": 603}, headers=headers)).status_code == 409
+    r = await ctx.client.post("/api/v1/requests", json={"tmdbId": 603, "language": "it"}, headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["request"]["language"] == "it"
+    return headers, r.json()["request"]["id"], old
+
+
+async def receive(ctx):
+    infohash = ctx.engine.only()
+    ctx.engine.metadata(infohash, FILM)
+    ctx.engine.finish(infohash)
+    for _ in range(5):
+        await ctx.tick()
+        await asyncio.sleep(0.01)
+
+
+async def test_language_added_to_the_film_that_is_there(ctx, monkeypatch):
+    english = copy("Matrix.1999.2160p.WEB-DL", gb=18, seeders=900)
+    heavy, light = copy("Matrix.1999.ITA.2160p.WEB-DL-A", gb=20), copy("Matrix.1999.ITA.1080p.WEB-DL-B", gb=3)
+    headers, rid, old = await add_language(ctx, monkeypatch, english, heavy, light)
+    await ctx.tick(2)
+    req = await ctx.get(rid, headers)
+    # Only its audio is used, so the lighter one; it does not ask about the missing English, the film has it.
+    assert [c["title"] for c in req["copies"]] == [light.title, heavy.title]
+    assert req["state"] == "downloading"
+    await receive(ctx)
+    req = await ctx.get(rid, headers)
+    assert (req["state"], req["message"]) == ("ready", None)
+    assert ctx.added == [(old, "Matrix.1999.ITA.1080p.mkv", "it")]
+    assert sorted(p.name for p in old.parent.iterdir()) == [
+        "Matrix - italiano.en.srt",
+        "Matrix - italiano.mkv",
+        "Matrix.en.srt",
+    ]
+    assert (old.parent / "Matrix - italiano.mkv").read_bytes() == b"both"
+    assert [p.read_bytes() for p in ctx.settings.trash_dir.rglob("Matrix.mkv")] == [b"old"]
+
+
+async def test_language_with_another_cut_leaves_the_film_alone(ctx, monkeypatch):
+    copies = [copy(f"Matrix.1999.ITA.1080p.WEB-DL-{n}", gb=3 + n) for n in range(5)]
+    headers, rid, old = await add_language(
+        ctx, monkeypatch, *copies, outcome=DifferentCut("Il montaggio è diverso da quello del tuo film")
+    )
+    await ctx.tick(2)
+    for _ in range(3):
+        await receive(ctx)
+    req = await ctx.get(rid, headers)
+    assert len(ctx.added) == 3  # then it stops receiving whole films by itself
+    assert req["state"] == "needs_pick"
+    assert req["message"] == "Il montaggio è diverso da quello del tuo film. Scegli un'altra copia"
+    assert old.read_bytes() == b"old"
+    assert not ctx.settings.trash_dir.exists()
+
+
+async def test_language_that_cannot_be_written(ctx, monkeypatch):
+    headers, rid, old = await add_language(
+        ctx, monkeypatch, copy("Matrix.1999.ITA.1080p.WEB-DL"), outcome=DubError("Non riesco ad aggiungere la traccia")
+    )
+    await ctx.tick(2)
+    await receive(ctx)
+    req = await ctx.get(rid, headers)
+    assert (req["state"], req["message"]) == ("failed", "Non riesco ad aggiungere la traccia")
+    assert old.read_bytes() == b"old"
+
+
+async def test_language_not_shared_or_already_there(ctx, monkeypatch):
+    headers, rid, _ = await add_language(ctx, monkeypatch, copy("Matrix.1999.1080p.WEB-DL-A"))
+    await ctx.tick()
+    assert (await ctx.get(rid, headers))["message"] == "Nessuno lo condivide in italiano adesso"
+    monkeypatch.setattr("sala_server.worker.file_audio_languages", lambda path: ["en", "it"])
+    await ctx.client.post(f"/api/v1/requests/{rid}/retry", headers=headers)
+    await ctx.tick()
+    assert (await ctx.get(rid, headers))["message"] == "Il tuo film ha già l'audio in italiano"
+
+
+async def test_cancel_while_the_language_is_added(ctx, monkeypatch):
+    headers, rid, old = await add_language(ctx, monkeypatch, copy("Matrix.1999.ITA.1080p.WEB-DL"))
+    stopped = asyncio.Event()
+
+    async def forever(*_):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr("sala_server.worker.add_track", forever)
+    await ctx.tick(2)
+    await receive(ctx)
+    assert (await ctx.get(rid, headers))["message"] == "Aggiungo l'audio in italiano al tuo film"
+    r = await ctx.client.post(f"/api/v1/requests/{rid}/cancel", headers=headers)
+    assert r.json()["state"] == "cancelled", r.text
+    assert stopped.is_set() and old.exists()

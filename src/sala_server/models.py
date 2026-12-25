@@ -118,6 +118,9 @@ class Request(Base):
     backdrop_url: Mapped[str | None] = mapped_column(Text)
     # A better copy of a film already in Jellyfin: the old file goes to the trash when the new one is in.
     replaces_path: Mapped[str | None] = mapped_column(Text)
+    # A film asked for in this audio language ("it"): only copies that have it will do. For a film already in
+    # Jellyfin (`replaces_path`) the copy only gives its audio track, added to the file that is there.
+    language: Mapped[str | None] = mapped_column(String(2))
 
     state: Mapped[str] = mapped_column(String(20), default=RequestState.QUEUED, index=True)
     message: Mapped[str | None] = mapped_column(Text)
@@ -147,6 +150,11 @@ class Request(Base):
     @property
     def is_season(self) -> bool:
         return self.kind == RequestKind.SEASON
+
+    @property
+    def adds_language(self) -> bool:
+        """The film is there already: only the audio in `language` is wanted."""
+        return bool(self.language and self.replaces_path)
 
 
 class Episode(Base):

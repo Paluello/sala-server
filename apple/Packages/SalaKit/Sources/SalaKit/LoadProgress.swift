@@ -22,6 +22,10 @@ public struct LoadProgress: Sendable, Equatable {
     /// 0...0.99: it is never full until the picture is really there.
     public var fraction: Double { target > 0 ? min(loaded / target, 0.99) : 0 }
 
+    /// Ten seconds of waiting, with data on its way but not even enough to start: only this is a slow connection.
+    /// When the data is here, or none is coming at all, the wait has another cause and a lighter film would not help.
+    public var isTooSlow: Bool { waited >= 10 && loaded > 0 && loaded < target }
+
     public var secondsLeft: Double? {
         guard rate >= 10_000, loaded < target else { return nil }
         return (target - loaded) / rate

@@ -329,6 +329,7 @@ final class AppModel {
         let full = movie.mediaSources?.isEmpty == false ? movie : try await client.movie(userId: session.userId, id: movie.id)
         guard let source = full.mediaSources?.first else { throw NoFile() }
         let start = full.canResume && !fromStart ? full.resumeSeconds : 0
+        let quality = source.sensibleQuality(self.quality, seconds: full.durationSeconds)
         // The way may have changed while Jellyfin answered.
         let current = self.session ?? session
         guard link.isAway else {
@@ -341,7 +342,8 @@ final class AppModel {
         }
         let speed = await link.speed()
         try Task.checkCancellation()
-        let choice = AwayQuality.choose(speed: speed, film: source.averageBitrate(seconds: full.durationSeconds), relay: relay, preferred: quality)
+        let choice = AwayQuality.choose(speed: speed, film: source.averageBitrate(seconds: full.durationSeconds), relay: relay, preferred: quality,
+                                        offered: source.offeredQualities(seconds: full.durationSeconds))
         return PlaybackRequest(movie: full, source: source, session: current, deviceId: identity.deviceId, startSeconds: start,
                                quality: choice.quality, isAway: true, notice: Self.notice(choice, relay: relay, preferred: quality))
     }

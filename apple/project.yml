@@ -64,8 +64,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.paluello.sala
-        MARKETING_VERSION: "0.8.2"
-        CURRENT_PROJECT_VERSION: "13"
+        MARKETING_VERSION: "0.8.3"
+        CURRENT_PROJECT_VERSION: "14"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

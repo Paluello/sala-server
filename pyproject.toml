@@ -1,6 +1,6 @@
 [project]
 name = "sala-server"
-version = "1.4.2"
+version = "1.5.0"
 description = "Companion server for the Sala film app: find a film, receive it from the people sharing it, file it into Jellyfin"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -12,10 +12,13 @@ dependencies = [
     "defusedxml>=0.7.1",
     "fastapi>=0.165.0",
     "httpx>=0.29.0",
+    "imageio-ffmpeg>=0.8.2",
     "iroh>=1.2.0,<2",
     "libtorrent>=2.0.11",
+    "numpy>=2.5.5",
     "pydantic-settings>=2.16.3",
     "pyjwt>=2.15.1",
+    "pymediainfo>=8.0.0",
     "segno>=1.6",
     "sqlalchemy[asyncio]>=2",
     "sse-starlette>=3.7.1",

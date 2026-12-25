@@ -16,6 +16,9 @@ GB = 1024**3
 
 WEIGHT_LANGUAGE = (40, 32, 26, 22, 20)  # first, second, third... preferred audio language
 WEIGHT_ORIGINAL = 24  # the film's own language, when accepted
+# A preferred language and the original in one file: worth more than the step from 1080p to 4K, not so much
+# that a DVD copy beats a good one.
+WEIGHT_BOTH = 20
 WEIGHT_RESOLUTION = {2160: 20, 1080: 16, 720: 8, 480: 2}
 WEIGHT_SOURCE = {"web": 10, "webrip": 8, "bluray": 10, "remux": 4, "hdtv": 3, "dvd": 2}
 WEIGHT_SUBTITLES = 5
@@ -72,6 +75,7 @@ class ScoredCopy:
     reasons: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     audio_guess: str | None = None
+    both_languages: bool = False  # the name promises a preferred language and the original one
 
 
 def score_copy(
@@ -113,6 +117,12 @@ def score_copy(
             problems.append("Audio solo in " + ", ".join(language_name(c) for c in audio))
         else:
             problems.append("Non si sa in che lingua è l'audio")
+
+    pair = prefs.language_pair(original_language)
+    both = matched and pair is not None and set(pair) <= set(audio)
+    if both:
+        score += WEIGHT_BOTH
+        reasons[-1] = f"Audio in {language_name(pair[0])} e {language_name(pair[1])}"
 
     # Resolution and source.
     if info.is_cam:
@@ -173,13 +183,20 @@ def score_copy(
         problems.append(f"Sembra un altro film (anno {info.year})")
 
     auto_ok = not blocked and score >= AUTO_THRESHOLD
-    return ScoredCopy(copy, info, round(score, 1), auto_ok, reasons, problems, audio_guess)
+    return ScoredCopy(copy, info, round(score, 1), auto_ok, reasons, problems, audio_guess, both)
 
 
 def rank_copies(
-    copies: list[Copy], prefs: Preferences, original_language: str | None, year: int | None = None
+    copies: list[Copy],
+    prefs: Preferences,
+    original_language: str | None,
+    year: int | None = None,
+    language: str | None = None,
+    for_audio: bool = False,
 ) -> list[ScoredCopy]:
-    """Best first; copies that can be chosen automatically before the others. Doubles (same infohash) once."""
+    """Best first; copies that can be chosen automatically before the others. Doubles (same infohash) once.
+    With `language`, only the copies that have that audio; `for_audio` when nothing else of them is needed."""
+    prefs = prefs.for_language(language)
     seen: set[str] = set()
     scored: list[ScoredCopy] = []
     for copy in sorted(copies, key=lambda c: c.seeders, reverse=True):
@@ -187,6 +204,16 @@ def rank_copies(
         if key in seen:
             continue
         seen.add(key)
-        scored.append(score_copy(copy, prefs, original_language, year))
-    scored.sort(key=lambda s: (s.auto_ok, s.score, s.copy.seeders), reverse=True)
+        result = score_copy(copy, prefs, original_language, year)
+        if language and language not in (result.info.audio_languages or [original_language]):
+            continue
+        scored.append(result)
+
+    def order(s: ScoredCopy) -> tuple:
+        score = s.score
+        if for_audio:  # its picture is thrown away: the lighter, the better
+            score -= WEIGHT_RESOLUTION.get(s.info.resolution, 0) + 2 * s.copy.size_bytes / GB
+        return s.auto_ok, score, s.copy.seeders
+
+    scored.sort(key=order, reverse=True)
     return scored

@@ -123,12 +123,17 @@ async def test_copies_best_first(ctx):
         copy("Matrix.1999.HDCAM.ITA", infohash="d" * 40),
     ]
     body = (await ctx.client.get("/api/v1/movies/603/copies", headers=admin)).json()
-    assert ctx.torznab.queries[-1] == {"imdb_id": "tt0133093", "title": "The Matrix", "year": 1999}
+    assert ctx.torznab.queries[-1] == {
+        "imdb_id": "tt0133093",
+        "title": "The Matrix",
+        "year": 1999,
+        "local_title": "Matrix",
+    }
     assert body["chosenId"] == "b" * 40
     assert body["needsChoice"] is False
     first = body["copies"][0]
     assert first["audio"] == "it" and first["resolution"] == 1080
-    assert "Audio in italiano" in first["reasons"]
+    assert "Audio in italiano e inglese" in first["reasons"]
     assert "Condivisa da 50 persone" in first["reasons"]
     remux = next(c for c in body["copies"] if c["id"] == "c" * 40)
     assert remux["autoOk"] is False

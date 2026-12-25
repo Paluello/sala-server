@@ -1,5 +1,15 @@
 # Novità di Sala-server
 
+## 1.5.0
+
+Novità
+- Film in due lingue. Sala preferisce le copie che hanno insieme la tua lingua e quella originale del film, così puoi cambiare audio mentre guardi. Prima una copia solo in inglese poteva passare davanti a una con italiano e inglese. Vale anche per le serie.
+- Se per un film nessuna copia dice di avere tutte e due le lingue, Sala ti chiede quale prendere invece di sceglierne una con una lingua sola. Le due scelte si spengono da Impostazioni › Lingue.
+- Un film viene cercato anche con il titolo nella lingua del catalogo ("Il cavaliere oscuro"), non solo con quello originale.
+- Quando un film è arrivato, Sala legge le lingue audio dentro il file: se ne manca una che volevi, lo scrive accanto al film.
+- A un film che hai già si può aggiungere un'altra lingua, dalla sua scheda nell'app Sala (0.8.3) o nella pagina web. Sala riceve una copia in quella lingua, controlla che il montaggio sia lo stesso e ne aggiunge l'audio al tuo file, anche se le due copie partono in momenti diversi o vanno a 24 e 25 fotogrammi. Se non combaciano, il film resta com'è. Il file di prima resta nel cestino di Sala per 30 giorni.
+- API: `language` in `POST /api/v1/requests`; `bothLanguages` e `fileAudio` nelle copie; `preferBothLanguages` e `askWithoutBoth` nelle preferenze.
+
 ## 1.4.2
 
 Sistemato

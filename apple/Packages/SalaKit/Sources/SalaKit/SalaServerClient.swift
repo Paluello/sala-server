@@ -94,12 +94,15 @@ public struct RequestCopy: Decodable, Sendable, Equatable, Identifiable {
     public let status: String?
     public let failure: String?
     public let chosen: Bool?
-    public let resolution: String?
+    /// 2160, 1080…
+    public let resolution: Int?
     public let codec: String?
     public let hdr: Bool?
     public let audioName: String?
     public let reasons: [String]?
     public let problems: [String]?
+
+    public var picture: String? { resolution.map { $0 >= 2160 ? "4K" : "\($0)p" } }
 }
 
 /// A series' page on Sala-server: its seasons, what Jellyfin has of each and what is on its way. Needs Sala-server 1.3.
@@ -369,6 +372,18 @@ public actor SalaServerClient {
         struct Created: Decodable { let request: DownloadRequest }
         let created: Created = try await send("POST", "requests", json: ["tmdbId": tmdbId, "replace": replace])
         return created.request
+    }
+
+    /// Looks for a copy with another audio language of a film Jellyfin has. Needs Sala-server 1.5: an older one does not
+    /// know the language and answers that the film is already there, so nothing is replaced by mistake.
+    public func request(tmdbId: Int, language: AudioLanguage) async throws -> DownloadRequest {
+        struct Created: Decodable { let request: DownloadRequest }
+        do {
+            let created: Created = try await send("POST", "requests", json: ["tmdbId": tmdbId, "language": language.code])
+            return created.request
+        } catch SalaError.server(code: "already_in_library", _) {
+            throw SalaError.server(code: "old_server", message: "Per cercare un'altra lingua aggiorna Sala-server alla versione 1.5.0.")
+        }
     }
 
     public func requests() async throws -> [DownloadRequest] {

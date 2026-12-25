@@ -14,11 +14,14 @@ from pathlib import Path, PurePosixPath
 
 from sqlalchemy import func, select
 
+from sala_server.audio import file_audio_languages
 from sala_server.clients.torznab import SourceError
+from sala_server.dub import DifferentCut, DubError, add_track
 from sala_server.engine import EngineError, TorrentEngine, TorrentStatus
 from sala_server.events import EventBroker
 from sala_server.models import Copy, CopyStatus, EpisodeState, Request, RequestState, Source, utcnow
 from sala_server.naming import (
+    SUBTITLE_EXTENSIONS,
     BadCopy,
     TorrentFile,
     extension,
@@ -36,6 +39,9 @@ from sala_server.services import Services
 from sala_server.worker_series import SeasonSteps
 
 log = logging.getLogger(__name__)
+
+# Copies tried by itself for another language before asking: each one is a whole film to receive.
+MAX_LANGUAGE_TRIES = 3
 
 
 class ActionError(Exception):
@@ -62,6 +68,7 @@ class Worker(SeasonSteps):
         self._wake = asyncio.Event()
         self._lock = asyncio.Lock()
         self._limits: tuple[int, int] | None = None
+        self._dubs: dict[int, asyncio.Task] = {}  # tracks being added, by request
         self._last_trash_sweep: datetime | None = None
         self.vpn_down = False
 
@@ -71,6 +78,8 @@ class Worker(SeasonSteps):
         self._task = asyncio.create_task(self._run(), name="sala-worker")
 
     async def stop(self) -> None:
+        for request_id in list(self._dubs):
+            await self._stop_dub(request_id)
         if self._task:
             self._task.cancel()
             try:
@@ -161,9 +170,14 @@ class Worker(SeasonSteps):
                 return
             await self._download(session, request, prefs)
         elif state == RequestState.IMPORTING:
-            await (self._import_season(request) if request.is_season else self._import(request))
+            if request.is_season:
+                await self._import_season(session, request)
+            elif request.adds_language:
+                await self._import_language(session, request)
+            else:
+                await self._import(session, request)
         elif state == RequestState.REFRESHING:
-            await (self._refresh_season(request) if request.is_season else self._refresh(request))
+            await (self._refresh_season(request) if request.is_season else self._refresh(request, prefs))
         if (
             request.seeding
             and not self.vpn_down
@@ -178,6 +192,11 @@ class Worker(SeasonSteps):
         if not sources:
             self._fail(request, "Non c'è nessuna fonte nelle impostazioni del server")
             return
+        if request.adds_language:
+            problem = await asyncio.to_thread(self._language_problem, request)
+            if problem:
+                self._fail(request, problem)
+                return
         # Saved before asking the sources: they can take longer than the others wait for the database.
         await session.commit()
         try:
@@ -186,10 +205,13 @@ class Worker(SeasonSteps):
                 imdb_id=request.imdb_id,
                 title=request.original_title or request.title,
                 year=request.year,
+                local_title=request.title,
             )
         except SourceError as error:
             found, errors = [], {"": str(error)}
-        ranked = rank_copies(found, prefs, request.original_language, request.year)
+        ranked = rank_copies(
+            found, prefs, request.original_language, request.year, request.language, request.adds_language
+        )
         for old in list(request.copies):
             await session.delete(old)
         await session.flush()
@@ -214,6 +236,7 @@ class Worker(SeasonSteps):
                         "dolbyVision": info.dolby_vision,
                         "audio": scored.audio_guess,
                         "audioName": language_name(scored.audio_guess) if scored.audio_guess else None,
+                        "bothLanguages": scored.both_languages,
                         "reasons": scored.reasons,
                         "problems": scored.problems,
                     },
@@ -222,14 +245,42 @@ class Worker(SeasonSteps):
         await session.flush()
         if not request.copies:
             broken = f" ({len(errors)} fonti non rispondono)" if errors else ""
-            self._fail(request, "Nessuno lo condivide adesso" + broken)
+            where = f" in {language_name(request.language)}" if request.language else ""
+            self._fail(request, f"Nessuno lo condivide{where} adesso" + broken)
             return
-        best = next((c for c in request.copies if c.auto_ok), None)
+        best = self._best_copy(request, prefs)
         if best is None:
             request.state = RequestState.NEEDS_PICK
-            request.message = "Ti serve una scelta: nessuna copia va bene da sola"
+            request.message = "Ti serve una scelta: " + (
+                self._no_both_text(request, prefs)
+                if any(c.auto_ok for c in request.copies)
+                else "nessuna copia va bene da sola"
+            )
             return
         self._choose(request, best)
+
+    @staticmethod
+    def _best_copy(request: Request, prefs: Preferences) -> Copy | None:
+        """The next copy Sala may take by itself. Without both languages it waits for the person, if they want so."""
+        if request.adds_language:  # the film keeps its own audio, so one language is enough
+            if sum(c.status == CopyStatus.FAILED for c in request.copies) >= MAX_LANGUAGE_TRIES:
+                return None
+            return next((c for c in request.copies if c.status == CopyStatus.NEW and c.auto_ok), None)
+        prefs = prefs.for_language(request.language)
+        asks = prefs.ask_without_both and prefs.language_pair(request.original_language) is not None
+        return next(
+            (
+                c
+                for c in request.copies
+                if c.status == CopyStatus.NEW and c.auto_ok and (not asks or c.detail.get("bothLanguages"))
+            ),
+            None,
+        )
+
+    @staticmethod
+    def _no_both_text(request: Request, prefs: Preferences) -> str:
+        first, original = prefs.for_language(request.language).language_pair(request.original_language)
+        return f"nessuna copia dice di avere {language_name(first)} e {language_name(original)} insieme"
 
     def _choose(self, request: Request, copy: Copy) -> None:
         copy.status = CopyStatus.TRIED
@@ -259,7 +310,7 @@ class Worker(SeasonSteps):
     async def _download(self, session, request: Request, prefs: Preferences) -> None:
         copy = self._current_copy(request)
         if copy is None:
-            await self._next_copy(request, None, "La copia scelta non c'è più")
+            await self._next_copy(session, request, None, "La copia scelta non c'è più")
             return
         status = await self.engine.status(request.infohash) if request.infohash else None
         if status is None:
@@ -270,14 +321,14 @@ class Worker(SeasonSteps):
             try:
                 request.infohash = await self.engine.add(copy.link, self._download_dir(request))
             except EngineError as error:
-                await self._next_copy(request, copy, str(error))
+                await self._next_copy(session, request, copy, str(error))
                 return
             request.message = "Mi collego a chi lo condivide"
             request.last_progress_at = self.clock()
             return
 
         if status.state == "error":
-            await self._next_copy(request, copy, status.error or "Errore del download")
+            await self._next_copy(session, request, copy, status.error or "Errore del download")
             return
         if status.has_metadata:
             try:
@@ -289,7 +340,7 @@ class Worker(SeasonSteps):
                         raise BadCopy("Contiene programmi accanto al film")
                     request.size_bytes = status.total_bytes or request.size_bytes
             except BadCopy as error:
-                await self._next_copy(request, copy, str(error))
+                await self._next_copy(session, request, copy, str(error))
                 return
 
         now = self.clock()
@@ -306,7 +357,7 @@ class Worker(SeasonSteps):
         request.message = self._progress_message(status)
         stalled_since = request.last_progress_at or request.created_at
         if now - stalled_since > timedelta(hours=prefs.stall_hours):
-            await self._next_copy(request, copy, f"Ferma da {prefs.stall_hours:g} ore")
+            await self._next_copy(session, request, copy, f"Ferma da {prefs.stall_hours:g} ore")
 
     @staticmethod
     def _progress_message(status: TorrentStatus) -> str:
@@ -317,7 +368,7 @@ class Worker(SeasonSteps):
         people = "persona" if status.peers == 1 else "persone"
         return f"Lo ricevi da {status.peers} {people}"
 
-    async def _next_copy(self, request: Request, failed: Copy | None, reason: str) -> None:
+    async def _next_copy(self, session, request: Request, failed: Copy | None, reason: str) -> None:
         if failed is not None:
             failed.status, failed.failure = CopyStatus.FAILED, reason
         if request.infohash:
@@ -326,7 +377,7 @@ class Worker(SeasonSteps):
         if request.is_season:
             candidate = self._next_season_copy(request)
         else:
-            candidate = next((c for c in request.copies if c.status == CopyStatus.NEW and c.auto_ok), None)
+            candidate = self._best_copy(request, await load_preferences(session))
         if candidate is not None:
             self._choose(request, candidate)
             request.message = f"{reason}: provo un'altra copia"
@@ -344,25 +395,127 @@ class Worker(SeasonSteps):
             return
         self._fail(request, f"{reason}. Non restano altre copie")
 
-    async def _import(self, request: Request) -> None:
+    async def _import(self, session, request: Request) -> None:
         status = await self.engine.status(request.infohash) if request.infohash else None
         if status is None or not status.has_metadata:
             # The engine lost it (restart before the import): download again, files are rechecked.
             request.state = RequestState.DOWNLOADING
             return
         try:
+            languages = await asyncio.to_thread(self._check_audio, request, status.files)
             target = await asyncio.to_thread(self._place, request, status.files)
         except BadCopy as error:
-            await self._next_copy(request, self._current_copy(request), str(error))
+            await self._next_copy(session, request, self._current_copy(request), str(error))
             return
         except OSError as error:
             self._fail(request, f"Non riesco a scrivere nella cartella dei film: {error.strerror or error}")
             return
+        self._placed(request, target, languages)
+
+    def _placed(self, request: Request, target: Path, languages: list[str | None]) -> None:
         request.library_path = str(target)
+        copy = self._current_copy(request)
+        if copy is not None:
+            copy.detail = {**copy.detail, "fileAudio": languages}
         request.seeding = True
         request.seeding_since = self.clock()
         request.state = RequestState.REFRESHING
         request.message = "Aggiorno Jellyfin"
+
+    # -- another language for a film that is already there ---------------------------------------
+
+    def _owned_film(self, request: Request) -> Path | None:
+        path = self.services.settings.local_movie_path(request.replaces_path)
+        return path if path is not None and path.is_file() else None
+
+    def _language_problem(self, request: Request) -> str | None:
+        """Why there is no point in receiving anything."""
+        film = self._owned_film(request)
+        if film is None:
+            return "Non trovo il file del film che hai"
+        if request.language in file_audio_languages(film):
+            return f"Il tuo film ha già l'audio in {language_name(request.language)}"
+        return None
+
+    async def _import_language(self, session, request: Request) -> None:
+        """Adds the audio of the copy received to the film in the library. It takes minutes, so it goes on by itself
+        while the other requests move."""
+        task = self._dubs.get(request.id)
+        name = language_name(request.language)
+        if task is None:
+            status = await self.engine.status(request.infohash) if request.infohash else None
+            if status is None or not status.has_metadata:
+                request.state = RequestState.DOWNLOADING
+                return
+            film = self._owned_film(request)
+            if film is None:
+                self._fail(request, "Non trovo il file del film che hai")
+                return
+            base = self._download_dir(request)
+            if shutil.disk_usage(base).free < film.stat().st_size * 1.1:
+                self._fail(request, "Non c'è abbastanza spazio per scrivere il film con la nuova traccia")
+                return
+            other = base / pick_film_file(status.files).path
+            task = asyncio.create_task(add_track(film, other, request.language, name, self._dub_output(request)))
+            task.add_done_callback(lambda _: self.poke())
+            self._dubs[request.id] = task
+            request.message = f"Aggiungo l'audio in {name} al tuo film"
+            return
+        if not task.done():
+            return
+        del self._dubs[request.id]
+        try:
+            languages = task.result()
+            target = await asyncio.to_thread(self._place_dubbed, request)
+        except DifferentCut as error:
+            self._dub_output(request).unlink(missing_ok=True)
+            await self._next_copy(session, request, self._current_copy(request), str(error))
+            return
+        except DubError as error:
+            self._dub_output(request).unlink(missing_ok=True)
+            self._fail(request, str(error))
+            return
+        except OSError as error:
+            self._fail(request, f"Non riesco a scrivere nella cartella dei film: {error.strerror or error}")
+            return
+        self._placed(request, target, languages)
+
+    def _dub_output(self, request: Request) -> Path:
+        return self._download_dir(request) / ".sala-traccia.mkv"
+
+    def _place_dubbed(self, request: Request) -> Path:
+        """The film with the new track, next to the old one, which then goes to the trash. It gets a name of its own:
+        another program may still be sharing the old file and must not find a different one in its place."""
+        film = self._owned_film(request)
+        if film is None:
+            raise DubError("Non trovo il file del film che hai")
+        stem = f"{film.stem} - {language_name(request.language)}"
+        if film.with_name(f"{stem}.mkv").exists():
+            stem += f" {request.id}"
+        target = film.with_name(f"{stem}.mkv")
+        shutil.move(self._dub_output(request), target)
+        for beside in list(film.parent.iterdir()):
+            if extension(beside.name) in SUBTITLE_EXTENSIONS and beside.name.startswith(film.stem + "."):
+                try:
+                    link_or_copy(beside, film.with_name(stem + beside.name[len(film.stem) :]))
+                except OSError:
+                    log.warning("Subtitle %s not placed", beside)
+        self._to_trash(film)
+        return target
+
+    async def _stop_dub(self, request_id: int) -> None:
+        task = self._dubs.pop(request_id, None)
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    def _check_audio(self, request: Request, files: list[TorrentFile]) -> list[str | None]:
+        """The film's real audio languages. A copy without the language asked for is refused here, before it
+        goes into the library."""
+        found = file_audio_languages(self._download_dir(request) / pick_film_file(files).path)
+        if request.language and found and None not in found and request.language not in found:
+            raise BadCopy(f"Nel file non c'è l'audio in {language_name(request.language)}")
+        return found
 
     def _place(self, request: Request, files: list[TorrentFile]) -> Path:
         settings = self.services.settings
@@ -433,16 +586,26 @@ class Worker(SeasonSteps):
             if stamp < cutoff:
                 await asyncio.to_thread(shutil.rmtree, entry, True)
 
-    async def _refresh(self, request: Request) -> None:
+    async def _refresh(self, request: Request, prefs: Preferences) -> None:
         try:
             await self.services.jellyfin.refresh_movies()
-            request.message = None
+            request.message = self._missing_audio_text(request, prefs)
             if self.services.library:
                 self.services.library.forget()
         except Exception:
             request.message = "Jellyfin non ha risposto: il film comparirà alla prossima scansione"
         request.state = RequestState.READY
         request.finished_at = self.clock()
+
+    def _missing_audio_text(self, request: Request, prefs: Preferences) -> str | None:
+        """What the file turned out not to have. Nothing when a track does not say its language: it could be that."""
+        copy = self._current_copy(request)
+        found = (copy.detail.get("fileAudio") if copy else None) or []
+        pair = prefs.for_language(request.language).language_pair(request.original_language)
+        if not pair or not found or None in found:
+            return None
+        missing = [language_name(code) for code in pair if code not in found]
+        return f"In Jellyfin, ma nel file manca l'audio in {' e in '.join(missing)}" if missing else None
 
     async def _share(self, request: Request, prefs: Preferences) -> None:
         status = await self.engine.status(request.infohash) if request.infohash else None
@@ -495,6 +658,7 @@ class Worker(SeasonSteps):
         async with self._lock:
             if request.state in RequestState.DONE:
                 raise ActionError("wrong_state", "Questa richiesta è già finita")
+            await self._stop_dub(request.id)
             if request.infohash:
                 await self.engine.remove(request.infohash, delete_files=True)
             await asyncio.to_thread(shutil.rmtree, self._download_dir(request), True)

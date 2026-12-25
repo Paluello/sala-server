@@ -26,6 +26,10 @@ class Preferences(BaseModel):
     # after the languages above. Only for these original languages (empty = any original language).
     accept_original_language: bool = True
     original_languages: list[str] = Field(default_factory=list, max_length=20)
+    # Films with two audio tracks: copies with a preferred language and the original one come first (see
+    # `language_pair`). When no copy has both, ask which one to take instead of settling for one language.
+    prefer_both_languages: bool = True
+    ask_without_both: bool = True
     subtitle_languages: list[str] = Field(default_factory=list, max_length=10)
 
     # Catalog language for titles and plots from TMDB.
@@ -71,6 +75,27 @@ class Preferences(BaseModel):
         if value not in RESOLUTIONS:
             raise ValueError(f"max resolution must be one of {RESOLUTIONS}")
         return value
+
+    def language_pair(self, original_language: str | None) -> tuple[str, str] | None:
+        """The two languages a copy should have: the first preferred one that is not the original, and the
+        original. None when one language is enough: the original is not wanted, or it is the only one chosen."""
+        if not self.prefer_both_languages or not original_language:
+            return None
+        accepted = self.accept_original_language and (
+            not self.original_languages or original_language in self.original_languages
+        )
+        if not accepted and original_language not in self.audio_languages:
+            return None
+        other = next((code for code in self.audio_languages if code != original_language), None)
+        return (other, original_language) if other else None
+
+    def for_language(self, code: str | None) -> Preferences:
+        """The preferences for a film asked for in one language: that one, with the original if it can be had."""
+        if not code:
+            return self
+        return self.model_copy(
+            update={"audio_languages": [code], "accept_original_language": True, "original_languages": []}
+        )
 
     def max_gb(self, resolution: int | None) -> float:
         if resolution is None or resolution >= 2160:

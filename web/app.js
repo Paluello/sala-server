@@ -432,6 +432,9 @@ async function filmScreen(tmdbId) {
   if (request) actions = "";
   else if (have)
     actions = `<div class="have">${ICONS.check}<span>Ce l'hai già in Jellyfin${have.width ? `, in ${quality(have.width)}` : ""}</span></div>
+      <div class="field"><label for="ask-language">Aggiungi un'altra lingua</label><select id="ask-language"><option value="">Scegli la lingua</option>${LANGUAGES.map(([code, name]) => `<option value="${code}">${esc(name)}</option>`).join("")}</select></div>
+      <button type="button" id="ask-dub" disabled>Aggiungi l'audio</button>
+      <p class="note">Sala cerca una copia con quella lingua e ne aggiunge l'audio al film che hai.</p>
       <button type="button" id="ask" data-replace="1">Cerca una copia migliore</button>
       <p class="note">Se Sala ne trova una migliore, la vecchia va nel cestino di Sala per 30 giorni.</p>`;
   else
@@ -452,21 +455,25 @@ async function filmScreen(tmdbId) {
       <p class="plot">${esc(movie.overview || "TMDB non ha una trama per questo film.")}</p>
     </div>`;
   document.getElementById("back").addEventListener("click", () => (history.length > 1 ? history.back() : (location.hash = "#/")));
-  document.getElementById("ask")?.addEventListener("click", async (event) => {
-    const button = event.currentTarget;
+  const ask = async (button, body) => {
+    const label = button.textContent;
     button.disabled = true;
     button.textContent = "Lo chiedo a Sala…";
     try {
-      const data = await api("/requests", { method: "POST", body: { tmdbId: movie.tmdbId, replace: button.dataset.replace === "1" } });
+      const data = await api("/requests", { method: "POST", body: { tmdbId: movie.tmdbId, ...body } });
       upsertRequest(data.request);
       toast(data.created ? "Fatto: Sala comincia a cercarlo" : "L'avevi già chiesto");
       filmScreen(tmdbId);
     } catch (error) {
       document.getElementById("ask-error").textContent = error.message;
       button.disabled = false;
-      button.textContent = button.dataset.replace ? "Cerca una copia migliore" : "Scarica il film";
+      button.textContent = label;
     }
-  });
+  };
+  document.getElementById("ask")?.addEventListener("click", (event) => ask(event.currentTarget, { replace: event.currentTarget.dataset.replace === "1" }));
+  const language = document.getElementById("ask-language"), dub = document.getElementById("ask-dub");
+  language?.addEventListener("change", () => (dub.disabled = !language.value));
+  dub?.addEventListener("click", () => ask(dub, { language: language.value }));
 }
 
 // ---------- series page ----------
@@ -633,7 +640,7 @@ function rowItem(r) {
   }
   if (r.group === "coming" && isSeason(r) && r.episodesReady) sub = `${seasonProgress(r)}. ${sub}`;
   if (r.group === "ready") {
-    sub = r.sharing ? "In Jellyfin. Lo stai ancora condividendo con chi lo scarica" : r.message || "In Jellyfin";
+    sub = r.message || (r.sharing ? "In Jellyfin. Lo stai ancora condividendo con chi lo scarica" : "In Jellyfin");
     if (isSeason(r)) sub = r.episodesMissing ? `${seasonProgress(r)}. ${r.message || ""}` : `${r.episodesReady} episodi in Jellyfin`;
     tone = r.episodesMissing ? "warn" : "ok";
     if (r.canRetry) buttons = `<button type="button" data-retry="${r.id}">Cerca quelli che mancano</button>`;
@@ -899,6 +906,8 @@ function languagesForm(prefs) {
     <label class="check"><input type="checkbox" id="accept-original" ${prefs.acceptOriginalLanguage ? "checked" : ""}><span>Va bene anche la lingua originale del film</span></label>
     <div class="field" id="original-box" ${prefs.acceptOriginalLanguage ? "" : "hidden"}><span class="label">Solo se la lingua originale è una di queste</span>
       ${languagePicker("originalLanguages", prefs.originalLanguages, "Qualsiasi lingua originale va bene.")}</div>
+    <label class="check"><input type="checkbox" id="prefer-both" ${prefs.preferBothLanguages ? "checked" : ""}><span>Preferisci le copie con la tua lingua e quella originale insieme</span></label>
+    <label class="check" id="ask-both-box" ${prefs.preferBothLanguages ? "" : "hidden"}><input type="checkbox" id="ask-both" ${prefs.askWithoutBoth ? "checked" : ""}><span>Se un film non si trova con tutte e due, chiedimi quale copia prendere</span></label>
     <div class="field"><span class="label">Sottotitoli</span>
       ${languagePicker("subtitleLanguages", prefs.subtitleLanguages, "Nessuna preferenza sui sottotitoli.")}</div>`;
 }
@@ -939,6 +948,11 @@ function readPrefs(root, prefs) {
   const out = { ...prefs };
   const original = root.querySelector("#accept-original");
   if (original) out.acceptOriginalLanguage = original.checked;
+  const both = root.querySelector("#prefer-both");
+  if (both) {
+    out.preferBothLanguages = both.checked;
+    out.askWithoutBoth = root.querySelector("#ask-both").checked;
+  }
   if (root.querySelector("#max-res")) {
     Object.assign(out, {
       maxResolution: Number(value("max-res")),
@@ -1016,6 +1030,7 @@ async function welcomeScreen(step = 1) {
       welcomeScreen(1);
     });
     form.querySelector("#accept-original").addEventListener("change", (e) => (form.querySelector("#original-box").hidden = !e.target.checked));
+    form.querySelector("#prefer-both").addEventListener("change", (e) => (form.querySelector("#ask-both-box").hidden = !e.target.checked));
   }
   document.getElementById("skip")?.addEventListener("click", () => (step === 2 ? welcomeScreen(3) : finishWelcome()));
   form.addEventListener("submit", async (event) => {
@@ -1130,6 +1145,7 @@ async function settingsScreen() {
       checkDirty();
     });
     lang.querySelector("#accept-original").addEventListener("change", (e) => (lang.querySelector("#original-box").hidden = !e.target.checked));
+    lang.querySelector("#prefer-both").addEventListener("change", (e) => (lang.querySelector("#ask-both-box").hidden = !e.target.checked));
     main.querySelectorAll("#f-lang, #f-q").forEach((f) => {
       f.addEventListener("input", checkDirty);
       f.addEventListener("change", checkDirty);

@@ -16,6 +16,7 @@ struct MovieDetailView: View {
     var body: some View {
         FilmPage(id: movie.id, picture: { await model.picture(of: movie) }, projection: projection) {
             MovieInfo(movie: movie, projection: projection)
+            OtherLanguage(movie: movie)
             if let error {
                 Problem(text: error)
                 Button("Riprova") { Task { await reload() } }.buttonStyle(.alt)
@@ -47,6 +48,56 @@ struct MovieDetailView: View {
                 if attempt == 1, saved?.finished != true { self.error = model.message(for: error) }
                 try? await Task.sleep(for: .seconds(1))
             }
+        }
+    }
+}
+
+/// Asks Sala-server to add another audio language to this film. One button, only when there is a server to ask.
+struct OtherLanguage: View {
+    @Environment(AppModel.self) private var model
+    let movie: Movie
+    @State private var wanted: AudioLanguage?
+    @State private var asked = false
+    @State private var working = false
+    @State private var error: String?
+
+    var body: some View {
+        if let client = model.serverClient, let tmdbId = movie.tmdbId, !movie.isEpisode, let source = movie.mediaSources?.first {
+            if asked || model.requested.contains(tmdbId) {
+                Button { model.tab = .requests } label: { Label("Vedi in arrivo", systemImage: "arrow.down.circle") }.buttonStyle(.alt)
+            } else {
+                Menu {
+                    ForEach(AudioLanguage.missing(from: source.audio)) { language in
+                        Button(language.name.capitalized) { wanted = language }
+                    }
+                } label: {
+                    Label("Aggiungi un'altra lingua", systemImage: "globe")
+                }
+                .menuStyle(.button)
+                .buttonStyle(.alt)
+                .disabled(working)
+                .confirmationDialog(wanted.map { "Aggiungere l'audio in \($0.name)?" } ?? "",
+                                    isPresented: Binding { wanted != nil } set: { if !$0 { wanted = nil } },
+                                    titleVisibility: .visible, presenting: wanted) { language in
+                    Button("Cerca in \(language.name)") { Task { await ask(language, tmdbId: tmdbId, client: client) } }
+                } message: { _ in
+                    Text("Sala-server riceve una copia in quella lingua e ne aggiunge l'audio al film che hai. Se non combacia, il film resta com'è.")
+                }
+            }
+            if let error { Problem(text: error) }
+        }
+    }
+
+    private func ask(_ language: AudioLanguage, tmdbId: Int, client: SalaServerClient) async {
+        working = true
+        defer { working = false }
+        do {
+            _ = try await client.request(tmdbId: tmdbId, language: language)
+            error = nil
+            asked = true
+            model.requestsVersion += 1
+        } catch {
+            self.error = model.message(for: error)
         }
     }
 }

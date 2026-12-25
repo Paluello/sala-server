@@ -77,3 +77,30 @@ def test_doubles_keep_the_most_shared():
 def test_subtitles_add_a_reason():
     scored = score_copy(make("Matrix.1999.1080p.WEB-DL.SubITA"), PREFS, "en")
     assert "Sottotitoli in italiano" in scored.reasons
+
+
+def test_both_languages_beat_one():
+    copies = [
+        make("Matrix.1999.2160p.WEB-DL.x265-A", gb=18, seeders=900, infohash="4k"),
+        make("Matrix.1999.ITA.1080p.WEB-DL.x264-B", seeders=300, infohash="it"),
+        make("Matrix.1999.ITA.ENG.1080p.WEB-DL.x264-C", seeders=20, infohash="both"),
+        make("Matrix.1999.ITA.ENG.DVDRip-D", gb=1, seeders=20, infohash="dvd"),
+    ]
+    for languages in (["it"], ["it", "en"], ["en", "it"]):
+        ranked = rank_copies(copies, PREFS.model_copy(update={"audio_languages": languages}), "en", 1999)
+        assert ranked[0].copy.infohash == "both", languages
+        assert ranked[0].both_languages
+        assert "Audio in italiano e inglese" in ranked[0].reasons
+        assert [s.copy.infohash for s in ranked if s.both_languages] == ["both", "dvd"]
+    off = rank_copies(copies, PREFS.model_copy(update={"prefer_both_languages": False}), "en", 1999)
+    assert not any(s.both_languages for s in off)
+
+
+def test_language_pair():
+    assert PREFS.language_pair("en") == ("it", "en")
+    assert PREFS.language_pair("it") is None  # an Italian film is enough in Italian
+    assert PREFS.language_pair("ja") is None  # this original was not accepted
+    assert PREFS.language_pair(None) is None
+    assert Preferences(audio_languages=["en"]).language_pair("en") is None
+    assert Preferences(audio_languages=["it"], accept_original_language=False).language_pair("en") is None
+    assert Preferences(audio_languages=["en", "it"], accept_original_language=False).language_pair("en") == ("it", "en")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import unicodedata
 from dataclasses import dataclass
 from xml.etree.ElementTree import Element
 
@@ -80,6 +81,22 @@ def parse_feed(xml: bytes, source: SourceConfig) -> list[Copy]:
     return copies
 
 
+def title_words(text: str) -> list[str]:
+    """Lower case words without accents: "L'età" and "L.eta" are the same."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return re.findall(r"\w+", plain.lower().replace("_", " "))
+
+
+def names_film(copy_title: str, title: str) -> bool:
+    """The copy's name has the film's title in it, word by word. A plain search also returns loose matches."""
+    words, wanted = title_words(copy_title), title_words(title)
+    return bool(wanted) and any(words[i : i + len(wanted)] == wanted for i in range(len(words)))
+
+
+def _by_title(title: str, year: int | None) -> dict[str, str]:
+    return {"t": "search", "q": f"{title} {year}" if year else title, "cat": MOVIE_CATEGORY}
+
+
 class TorznabClient:
     def __init__(self, timeout: float = 25.0, http: httpx.AsyncClient | None = None) -> None:
         self.http = http or httpx.AsyncClient(timeout=timeout, follow_redirects=True)
@@ -98,9 +115,34 @@ class TorznabClient:
         return parse_feed(response.content, source)
 
     async def search_movie(
-        self, source: SourceConfig, *, imdb_id: str | None, title: str, year: int | None
+        self,
+        source: SourceConfig,
+        *,
+        imdb_id: str | None,
+        title: str,
+        year: int | None,
+        local_title: str | None = None,
     ) -> list[Copy]:
-        """By IMDb id when the source supports it, then by title and year."""
+        """By IMDb id when the source supports it, then by title and year. Copies named with the title of the
+        catalog's language ("Il cavaliere oscuro") often escape both, so that title is always searched too."""
+        if not local_title or title_words(local_title) == title_words(title):
+            return await self._search_movie(source, imdb_id, title, year)
+        copies, local = await asyncio.gather(
+            self._search_movie(source, imdb_id, title, year),
+            self._fetch(source, _by_title(local_title, year)),
+            return_exceptions=True,
+        )
+        if isinstance(copies, BaseException):
+            raise copies
+        if isinstance(local, SourceError):
+            return copies
+        if isinstance(local, BaseException):
+            raise local
+        return copies + [c for c in local if names_film(c.title, local_title)]
+
+    async def _search_movie(
+        self, source: SourceConfig, imdb_id: str | None, title: str, year: int | None
+    ) -> list[Copy]:
         copies: list[Copy] = []
         if imdb_id:
             try:
@@ -108,8 +150,7 @@ class TorznabClient:
             except SourceError:
                 copies = []
         if not copies:
-            query = f"{title} {year}" if year else title
-            copies = await self._fetch(source, {"t": "search", "q": query, "cat": MOVIE_CATEGORY})
+            copies = await self._fetch(source, _by_title(title, year))
         return copies
 
     async def search_season(
@@ -185,11 +226,18 @@ class TorznabClient:
             raise SourceError(root.get("description") or "La fonte ha risposto con un errore")
 
     async def search_all(
-        self, sources: list[SourceConfig], *, imdb_id: str | None, title: str, year: int | None
+        self,
+        sources: list[SourceConfig],
+        *,
+        imdb_id: str | None,
+        title: str,
+        year: int | None,
+        local_title: str | None = None,
     ) -> tuple[list[Copy], dict[str, str]]:
         """Every source at once. Returns the copies and, per source name, the error of the ones that failed."""
         results = await asyncio.gather(
-            *(self.search_movie(s, imdb_id=imdb_id, title=title, year=year) for s in sources), return_exceptions=True
+            *(self.search_movie(s, imdb_id=imdb_id, title=title, year=year, local_title=local_title) for s in sources),
+            return_exceptions=True,
         )
         return _collect(sources, results)
 

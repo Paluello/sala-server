@@ -80,3 +80,31 @@ async def test_search_all_collects_errors():
     )
     assert len(copies) == 2
     assert errors == {"Spenta": "La fonte non risponde"}
+
+
+@respx.mock
+async def test_search_also_by_the_local_title():
+    local = FEED.replace(b"Matrix.1999.ITA", b"Il.Cavaliere.Oscuro.2008.ITA.ENG").replace(b"ABCDEF01", b"ABCDEF02")
+    respx.get("http://indexer.local/api", params={"t": "movie"}).mock(return_value=httpx.Response(200, content=FEED))
+    search = respx.get("http://indexer.local/api", params={"t": "search"}).mock(
+        return_value=httpx.Response(200, content=local)
+    )
+    copies = await TorznabClient().search_movie(
+        SOURCE, imdb_id="tt0468569", title="The Dark Knight", year=2008, local_title="Il cavaliere oscuro"
+    )
+    assert search.calls.last.request.url.params["q"] == "Il cavaliere oscuro 2008"
+    # From the search by title only the copy with that title stays, not everything the source sent.
+    assert [c.title for c in copies][2:] == ["Il.Cavaliere.Oscuro.2008.ITA.ENG.1080p.BluRay.x264-GRP"]
+
+    search.mock(side_effect=httpx.ConnectError("no"))  # the extra search may fail without losing the others
+    copies = await TorznabClient().search_movie(
+        SOURCE, imdb_id="tt0468569", title="The Dark Knight", year=2008, local_title="Il cavaliere oscuro"
+    )
+    assert len(copies) == 2
+
+
+@respx.mock
+async def test_same_title_is_searched_once():
+    route = respx.get("http://indexer.local/api").mock(return_value=httpx.Response(200, content=FEED))
+    await TorznabClient().search_movie(SOURCE, imdb_id=None, title="Amélie", year=2001, local_title="Amelie")
+    assert route.call_count == 1

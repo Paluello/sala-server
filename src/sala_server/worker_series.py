@@ -268,7 +268,7 @@ class SeasonSteps:
             raise BadCopy("Gli episodi non sono dove dovrebbero")
         return placed
 
-    async def _import_season(self, request: Request) -> None:
+    async def _import_season(self, session, request: Request) -> None:
         status = await self.engine.status(request.infohash) if request.infohash else None
         if status is None or not status.has_metadata:
             request.state = RequestState.DOWNLOADING
@@ -277,7 +277,7 @@ class SeasonSteps:
         try:
             placed = await asyncio.to_thread(self._place_season, request, copy, status.files)
         except BadCopy as error:
-            await self._next_copy(request, copy, str(error))
+            await self._next_copy(session, request, copy, str(error))
             return
         except OSError as error:
             self._fail(request, f"Non riesco a scrivere nella cartella delle serie: {error.strerror or error}")

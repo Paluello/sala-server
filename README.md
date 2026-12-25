@@ -28,7 +28,7 @@ docker compose up -d
 
 Poi apri `http://IP-del-NAS:8585` ed entra con un account amministratore di Jellyfin. Il primo avvio chiede tre
 cose: le lingue dell'audio in ordine (e se va bene anche la lingua originale del film), la chiave TMDB e la prima
-fonte. Dopo puoi cercare un film, chiederlo e seguirlo in "I miei film". L'API è documentata su `/docs`.
+fonte. Se scegli la tua lingua e accetti l'originale, Sala preferisce le copie che le hanno tutte e due. Dopo puoi cercare un film, chiederlo e seguirlo in "I miei film". L'API è documentata su `/docs`.
 
 ## VPN (facoltativa)
 

@@ -197,8 +197,8 @@ class FakeTorznab:
         if source.name in self.failing:
             raise SourceError("La fonte non risponde")
 
-    async def search_all(self, sources, *, imdb_id, title, year):
-        self.queries.append({"imdb_id": imdb_id, "title": title, "year": year})
+    async def search_all(self, sources, *, imdb_id, title, year, local_title=None):
+        self.queries.append({"imdb_id": imdb_id, "title": title, "year": year, "local_title": local_title})
         errors = {s.name: "La fonte non risponde" for s in sources if s.name in self.failing}
         return list(self.copies), errors
 
@@ -340,7 +340,14 @@ class Ctx:
         return {"Authorization": f"Bearer {response.json()['token']}"}
 
     async def setup(self, headers: dict[str, str], **prefs: Any) -> None:
-        body = {"audioLanguages": ["it"], "acceptOriginalLanguage": True, "originalLanguages": ["en"], **prefs}
+        # Most tests are about one copy in one language: asking when there is no copy with both is tested on its own.
+        body = {
+            "audioLanguages": ["it"],
+            "acceptOriginalLanguage": True,
+            "originalLanguages": ["en"],
+            "askWithoutBoth": False,
+            **prefs,
+        }
         assert (await self.client.put("/api/v1/settings/preferences", json=body, headers=headers)).status_code == 200
         r = await self.client.put("/api/v1/settings/tmdb", json={"apiKey": FakeTmdb.VALID}, headers=headers)
         assert r.status_code == 200, r.text

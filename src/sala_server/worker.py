@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from sqlalchemy import func, select
 
+from sala_server.audio import file_audio_languages
 from sala_server.clients.torznab import SourceError
 from sala_server.engine import EngineError, TorrentEngine, TorrentStatus
 from sala_server.events import EventBroker
@@ -161,9 +162,9 @@ class Worker(SeasonSteps):
                 return
             await self._download(session, request, prefs)
         elif state == RequestState.IMPORTING:
-            await (self._import_season(request) if request.is_season else self._import(request))
+            await (self._import_season(session, request) if request.is_season else self._import(session, request))
         elif state == RequestState.REFRESHING:
-            await (self._refresh_season(request) if request.is_season else self._refresh(request))
+            await (self._refresh_season(request) if request.is_season else self._refresh(request, prefs))
         if (
             request.seeding
             and not self.vpn_down
@@ -186,6 +187,7 @@ class Worker(SeasonSteps):
                 imdb_id=request.imdb_id,
                 title=request.original_title or request.title,
                 year=request.year,
+                local_title=request.title,
             )
         except SourceError as error:
             found, errors = [], {"": str(error)}
@@ -214,6 +216,7 @@ class Worker(SeasonSteps):
                         "dolbyVision": info.dolby_vision,
                         "audio": scored.audio_guess,
                         "audioName": language_name(scored.audio_guess) if scored.audio_guess else None,
+                        "bothLanguages": scored.both_languages,
                         "reasons": scored.reasons,
                         "problems": scored.problems,
                     },
@@ -224,12 +227,34 @@ class Worker(SeasonSteps):
             broken = f" ({len(errors)} fonti non rispondono)" if errors else ""
             self._fail(request, "Nessuno lo condivide adesso" + broken)
             return
-        best = next((c for c in request.copies if c.auto_ok), None)
+        best = self._best_copy(request, prefs)
         if best is None:
             request.state = RequestState.NEEDS_PICK
-            request.message = "Ti serve una scelta: nessuna copia va bene da sola"
+            request.message = "Ti serve una scelta: " + (
+                self._no_both_text(request, prefs)
+                if any(c.auto_ok for c in request.copies)
+                else "nessuna copia va bene da sola"
+            )
             return
         self._choose(request, best)
+
+    @staticmethod
+    def _best_copy(request: Request, prefs: Preferences) -> Copy | None:
+        """The next copy Sala may take by itself. Without both languages it waits for the person, if they want so."""
+        asks = prefs.ask_without_both and prefs.language_pair(request.original_language) is not None
+        return next(
+            (
+                c
+                for c in request.copies
+                if c.status == CopyStatus.NEW and c.auto_ok and (not asks or c.detail.get("bothLanguages"))
+            ),
+            None,
+        )
+
+    @staticmethod
+    def _no_both_text(request: Request, prefs: Preferences) -> str:
+        first, original = prefs.language_pair(request.original_language)
+        return f"nessuna copia dice di avere {language_name(first)} e {language_name(original)} insieme"
 
     def _choose(self, request: Request, copy: Copy) -> None:
         copy.status = CopyStatus.TRIED
@@ -259,7 +284,7 @@ class Worker(SeasonSteps):
     async def _download(self, session, request: Request, prefs: Preferences) -> None:
         copy = self._current_copy(request)
         if copy is None:
-            await self._next_copy(request, None, "La copia scelta non c'è più")
+            await self._next_copy(session, request, None, "La copia scelta non c'è più")
             return
         status = await self.engine.status(request.infohash) if request.infohash else None
         if status is None:
@@ -270,14 +295,14 @@ class Worker(SeasonSteps):
             try:
                 request.infohash = await self.engine.add(copy.link, self._download_dir(request))
             except EngineError as error:
-                await self._next_copy(request, copy, str(error))
+                await self._next_copy(session, request, copy, str(error))
                 return
             request.message = "Mi collego a chi lo condivide"
             request.last_progress_at = self.clock()
             return
 
         if status.state == "error":
-            await self._next_copy(request, copy, status.error or "Errore del download")
+            await self._next_copy(session, request, copy, status.error or "Errore del download")
             return
         if status.has_metadata:
             try:
@@ -289,7 +314,7 @@ class Worker(SeasonSteps):
                         raise BadCopy("Contiene programmi accanto al film")
                     request.size_bytes = status.total_bytes or request.size_bytes
             except BadCopy as error:
-                await self._next_copy(request, copy, str(error))
+                await self._next_copy(session, request, copy, str(error))
                 return
 
         now = self.clock()
@@ -306,7 +331,7 @@ class Worker(SeasonSteps):
         request.message = self._progress_message(status)
         stalled_since = request.last_progress_at or request.created_at
         if now - stalled_since > timedelta(hours=prefs.stall_hours):
-            await self._next_copy(request, copy, f"Ferma da {prefs.stall_hours:g} ore")
+            await self._next_copy(session, request, copy, f"Ferma da {prefs.stall_hours:g} ore")
 
     @staticmethod
     def _progress_message(status: TorrentStatus) -> str:
@@ -317,7 +342,7 @@ class Worker(SeasonSteps):
         people = "persona" if status.peers == 1 else "persone"
         return f"Lo ricevi da {status.peers} {people}"
 
-    async def _next_copy(self, request: Request, failed: Copy | None, reason: str) -> None:
+    async def _next_copy(self, session, request: Request, failed: Copy | None, reason: str) -> None:
         if failed is not None:
             failed.status, failed.failure = CopyStatus.FAILED, reason
         if request.infohash:
@@ -326,7 +351,7 @@ class Worker(SeasonSteps):
         if request.is_season:
             candidate = self._next_season_copy(request)
         else:
-            candidate = next((c for c in request.copies if c.status == CopyStatus.NEW and c.auto_ok), None)
+            candidate = self._best_copy(request, await load_preferences(session))
         if candidate is not None:
             self._choose(request, candidate)
             request.message = f"{reason}: provo un'altra copia"
@@ -344,7 +369,7 @@ class Worker(SeasonSteps):
             return
         self._fail(request, f"{reason}. Non restano altre copie")
 
-    async def _import(self, request: Request) -> None:
+    async def _import(self, session, request: Request) -> None:
         status = await self.engine.status(request.infohash) if request.infohash else None
         if status is None or not status.has_metadata:
             # The engine lost it (restart before the import): download again, files are rechecked.
@@ -353,12 +378,16 @@ class Worker(SeasonSteps):
         try:
             target = await asyncio.to_thread(self._place, request, status.files)
         except BadCopy as error:
-            await self._next_copy(request, self._current_copy(request), str(error))
+            await self._next_copy(session, request, self._current_copy(request), str(error))
             return
         except OSError as error:
             self._fail(request, f"Non riesco a scrivere nella cartella dei film: {error.strerror or error}")
             return
         request.library_path = str(target)
+        copy = self._current_copy(request)
+        if copy is not None:
+            languages = await asyncio.to_thread(file_audio_languages, target)
+            copy.detail = {**copy.detail, "fileAudio": languages}
         request.seeding = True
         request.seeding_since = self.clock()
         request.state = RequestState.REFRESHING
@@ -433,16 +462,26 @@ class Worker(SeasonSteps):
             if stamp < cutoff:
                 await asyncio.to_thread(shutil.rmtree, entry, True)
 
-    async def _refresh(self, request: Request) -> None:
+    async def _refresh(self, request: Request, prefs: Preferences) -> None:
         try:
             await self.services.jellyfin.refresh_movies()
-            request.message = None
+            request.message = self._missing_audio_text(request, prefs)
             if self.services.library:
                 self.services.library.forget()
         except Exception:
             request.message = "Jellyfin non ha risposto: il film comparirà alla prossima scansione"
         request.state = RequestState.READY
         request.finished_at = self.clock()
+
+    def _missing_audio_text(self, request: Request, prefs: Preferences) -> str | None:
+        """What the file turned out not to have. Nothing when a track does not say its language: it could be that."""
+        copy = self._current_copy(request)
+        found = (copy.detail.get("fileAudio") if copy else None) or []
+        pair = prefs.language_pair(request.original_language)
+        if not pair or not found or None in found:
+            return None
+        missing = [language_name(code) for code in pair if code not in found]
+        return f"In Jellyfin, ma nel file manca l'audio in {' e in '.join(missing)}" if missing else None
 
     async def _share(self, request: Request, prefs: Preferences) -> None:
         status = await self.engine.status(request.infohash) if request.infohash else None

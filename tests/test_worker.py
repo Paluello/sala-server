@@ -242,3 +242,57 @@ async def test_limits_go_to_the_engine(ctx):
     await ctx.setup(headers, downloadKbps=5000, uploadKbps=800)
     await ctx.tick()
     assert ctx.engine.limits == (5000, 800)
+
+
+async def finish_film(ctx):
+    infohash = ctx.engine.only()
+    ctx.engine.metadata(infohash, FILM)
+    ctx.engine.finish(infohash)
+    await ctx.tick(3)
+
+
+async def test_no_copy_with_both_languages_asks(ctx):
+    only_english, only_italian = copy("Matrix.1999.1080p.BluRay.x264-A"), copy("Matrix.1999.ITA.1080p.WEB-DL-B")
+    headers, rid = await start(ctx, only_english, only_italian, askWithoutBoth=True)
+    await ctx.tick()
+    req = await ctx.get(rid, headers)
+    assert req["state"] == "needs_pick"
+    assert req["message"] == "Ti serve una scelta: nessuna copia dice di avere italiano e inglese insieme"
+    assert ctx.torznab.queries[-1]["local_title"] == "Matrix"
+    page = (await ctx.client.get("/api/v1/movies/603/copies", headers=headers)).json()
+    assert page["chosenId"] is None and page["needsChoice"] is True
+    picked = await ctx.client.post(
+        f"/api/v1/requests/{rid}/pick", json={"copyId": req["copies"][0]["id"]}, headers=headers
+    )
+    assert picked.json()["state"] == "downloading"
+
+
+async def test_failed_copy_with_both_does_not_fall_back_to_one_language(ctx):
+    both, english = copy("Matrix.1999.ITA.ENG.1080p.WEB-DL-A"), copy("Matrix.1999.1080p.BluRay.x264-B")
+    headers, rid = await start(ctx, both, english, askWithoutBoth=True)
+    await ctx.tick()
+    assert (await ctx.get(rid, headers))["state"] == "downloading"
+    ctx.engine.bad_links.add(both.link)
+    await ctx.tick()
+    req = await ctx.get(rid, headers)
+    assert req["state"] == "needs_pick"
+    assert req["message"].endswith("Scegli un'altra copia")
+
+
+async def test_says_when_the_file_misses_a_language(ctx, monkeypatch):
+    monkeypatch.setattr("sala_server.worker.file_audio_languages", lambda path: ["en"])
+    headers, rid = await start(ctx, copy("Matrix.1999.ITA.ENG.1080p.WEB-DL-A"), askWithoutBoth=True)
+    await ctx.tick(2)
+    await finish_film(ctx)
+    req = await ctx.get(rid, headers)
+    assert req["state"] == "ready"
+    assert req["message"] == "In Jellyfin, ma nel file manca l'audio in italiano"
+    assert req["copies"][0]["fileAudio"] == ["en"]
+
+
+async def test_a_track_without_language_is_not_called_missing(ctx, monkeypatch):
+    monkeypatch.setattr("sala_server.worker.file_audio_languages", lambda path: ["en", None])
+    headers, rid = await start(ctx, copy("Matrix.1999.ITA.ENG.1080p.WEB-DL-A"))
+    await ctx.tick(2)
+    await finish_film(ctx)
+    assert (await ctx.get(rid, headers))["message"] is None

@@ -633,7 +633,7 @@ function rowItem(r) {
   }
   if (r.group === "coming" && isSeason(r) && r.episodesReady) sub = `${seasonProgress(r)}. ${sub}`;
   if (r.group === "ready") {
-    sub = r.sharing ? "In Jellyfin. Lo stai ancora condividendo con chi lo scarica" : r.message || "In Jellyfin";
+    sub = r.message || (r.sharing ? "In Jellyfin. Lo stai ancora condividendo con chi lo scarica" : "In Jellyfin");
     if (isSeason(r)) sub = r.episodesMissing ? `${seasonProgress(r)}. ${r.message || ""}` : `${r.episodesReady} episodi in Jellyfin`;
     tone = r.episodesMissing ? "warn" : "ok";
     if (r.canRetry) buttons = `<button type="button" data-retry="${r.id}">Cerca quelli che mancano</button>`;
@@ -899,6 +899,8 @@ function languagesForm(prefs) {
     <label class="check"><input type="checkbox" id="accept-original" ${prefs.acceptOriginalLanguage ? "checked" : ""}><span>Va bene anche la lingua originale del film</span></label>
     <div class="field" id="original-box" ${prefs.acceptOriginalLanguage ? "" : "hidden"}><span class="label">Solo se la lingua originale è una di queste</span>
       ${languagePicker("originalLanguages", prefs.originalLanguages, "Qualsiasi lingua originale va bene.")}</div>
+    <label class="check"><input type="checkbox" id="prefer-both" ${prefs.preferBothLanguages ? "checked" : ""}><span>Preferisci le copie con la tua lingua e quella originale insieme</span></label>
+    <label class="check" id="ask-both-box" ${prefs.preferBothLanguages ? "" : "hidden"}><input type="checkbox" id="ask-both" ${prefs.askWithoutBoth ? "checked" : ""}><span>Se un film non si trova con tutte e due, chiedimi quale copia prendere</span></label>
     <div class="field"><span class="label">Sottotitoli</span>
       ${languagePicker("subtitleLanguages", prefs.subtitleLanguages, "Nessuna preferenza sui sottotitoli.")}</div>`;
 }
@@ -939,6 +941,11 @@ function readPrefs(root, prefs) {
   const out = { ...prefs };
   const original = root.querySelector("#accept-original");
   if (original) out.acceptOriginalLanguage = original.checked;
+  const both = root.querySelector("#prefer-both");
+  if (both) {
+    out.preferBothLanguages = both.checked;
+    out.askWithoutBoth = root.querySelector("#ask-both").checked;
+  }
   if (root.querySelector("#max-res")) {
     Object.assign(out, {
       maxResolution: Number(value("max-res")),
@@ -1016,6 +1023,7 @@ async function welcomeScreen(step = 1) {
       welcomeScreen(1);
     });
     form.querySelector("#accept-original").addEventListener("change", (e) => (form.querySelector("#original-box").hidden = !e.target.checked));
+    form.querySelector("#prefer-both").addEventListener("change", (e) => (form.querySelector("#ask-both-box").hidden = !e.target.checked));
   }
   document.getElementById("skip")?.addEventListener("click", () => (step === 2 ? welcomeScreen(3) : finishWelcome()));
   form.addEventListener("submit", async (event) => {
@@ -1130,6 +1138,7 @@ async function settingsScreen() {
       checkDirty();
     });
     lang.querySelector("#accept-original").addEventListener("change", (e) => (lang.querySelector("#original-box").hidden = !e.target.checked));
+    lang.querySelector("#prefer-both").addEventListener("change", (e) => (lang.querySelector("#ask-both-box").hidden = !e.target.checked));
     main.querySelectorAll("#f-lang, #f-q").forEach((f) => {
       f.addEventListener("input", checkDirty);
       f.addEventListener("change", checkDirty);

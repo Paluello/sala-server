@@ -153,6 +153,7 @@ def copy_json(scored: ScoredCopy) -> dict[str, Any]:
         "audio": scored.audio_guess,
         "audioName": language_name(scored.audio_guess) if scored.audio_guess else None,
         "audioLanguages": info.audio_languages,
+        "bothLanguages": scored.both_languages,
         "subtitleLanguages": info.subtitle_languages,
         "score": scored.score,
         "autoOk": scored.auto_ok,
@@ -173,9 +174,13 @@ async def movie_copies(tmdb_id: int, services: ServicesDep, session: SessionDep,
         imdb_id=movie.get("imdbId"),
         title=movie["originalTitle"] or movie["title"],
         year=movie["year"],
+        local_title=movie["title"],
     )
     ranked = rank_copies(copies, prefs, movie.get("originalLanguage"), movie["year"])
     chosen = next((c for c in ranked if c.auto_ok), None)
+    asks = prefs.ask_without_both and prefs.language_pair(movie.get("originalLanguage")) is not None
+    if chosen and asks and not chosen.both_languages:
+        chosen = next((c for c in ranked if c.auto_ok and c.both_languages), None)
     return {
         "movie": {"tmdbId": tmdb_id, "title": movie["title"], "year": movie["year"]},
         "chosenId": chosen.copy.infohash if chosen else None,
